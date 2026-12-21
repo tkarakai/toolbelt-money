@@ -44,13 +44,13 @@
         "id": "attributions",
         "api": "1.0.0",
         "title": "What money went to",
-        "description": "For your people, things, arrangements and happenings in World: what Money's books say was spent on and earned from each, with the latest journal entries. Plugins you allow read these totals; they can't change your books."
+        "description": "For your people, things, arrangements and events in World: what Money's books say was spent on and earned from each, with the latest journal entries. Plugins you allow read these totals; they can't change your books."
       }
     ],
     "uses": [
       {
         "id": "subjects",
-        "api": "1.1",
+        "api": "1.6",
         "purpose": "Say which of your people, things, projects and events (from World) money was for, and turn World's schedules (rent, premiums) into expected payments and bills. Money sends World none of its data."
       }
     ]

@@ -59,7 +59,7 @@ test("amounts are read as people write them in the currency's format, in minor u
 	expect(() => cents("9999999999999999")).toThrow("too large");
 	// Whole units and three decimals keep "." and "," as their locales do.
 	expect(parseAmount("1,500", currencyOf("JPY")!)).toEqual({ minor: 1500, sign: 0 });
-	expect(() => parseAmount("12.5", currencyOf("JPY")!)).toThrow("whole units");
+	expect(() => parseAmount("12.5", currencyOf("JPY")!)).toThrow("whole number in JPY");
 	expect(parseAmount("1.250", currencyOf("KWD")!)).toEqual({ minor: 1250, sign: 0 });
 	expect(parseAmount("1,250", currencyOf("KWD")!)).toEqual({ minor: 1250000, sign: 0 });
 });

@@ -16,8 +16,8 @@ on one Mac, in one currency: no bank connections, no accounts and no sharing.
 | `src/ui.ts` | How the screens look: tables, drawers, dialogs; search, filters and date ranges. |
 | `src/labels.ts` | Every word the screens show for a concept, a field, a column or an action, in one place. |
 | `src/model.ts` | What Money keeps and its rules: charts, ledger accounts, financial accounts, entries, attribution, counterparties, documents, obligations. |
-| `src/amounts.ts` | Currencies (the one list Money offers), parsing and showing amounts and dates in the home currency's format, and the size limits. |
-| `src/currency.ts` | Each currency's conventional locale and the rules that write and read amounts by it. World keeps an identical copy. |
+| `src/amounts.ts` | The home currency, parsing and showing amounts and dates in its format (over `src/currency.ts`), and the size limits. |
+| `src/currency.ts` | The currencies (`CURRENCIES`, with each one's decimals and conventional locale), the region's currency, and the rules that write and read amounts and dates by a locale. One file shared with World, byte for byte (see "Format"). |
 | `src/world.ts` | World's `subjects` service as Money uses it: the catalog, names last seen, suggestions, arrangements in detail. |
 | `src/attributions.ts` | The `attributions` service Money provides: its params, answers and the fingerprints its change signals compare. |
 | `src/schedules.ts` | World's commitment schedules read into occurrences for each chart: roles on a day, shares, segments, keys. |
@@ -45,7 +45,7 @@ are not words on screen.
 | Attribution | `attribution`: a posting's set of portions, replaced whole, each replacement a revision | §10.3 |
 | Portion | An amount of the posting with an optional subject and context, or explicitly unclassified | §10.3 |
 | Subject | The World thing a portion was for (`subject`) | §5, §10.3 |
-| Context | The World arrangement or happening a portion or an obligation was part of (`context`) | §10.3, §12.2 |
+| Context | The World arrangement or event a portion or an obligation was part of (`context`) | §10.3, §12.2 |
 | Beneficiary | Not yet: shares of a portion, room left in `Portion` | §10.3 |
 | Counterparty | `counterparty`: who money goes to or comes from, optionally a World thing | §10.3 |
 | Monetary obligation | `obligation`: creditor, debtor, due day, original amount, optional context; receivable or payable from the reporting entity's side | §12.2 |
@@ -99,14 +99,15 @@ Every amount is an **integer in minor units** (cents for USD, yen for JPY), neve
 `MAX_AMOUNT` (99,999,999,999,999). Postings are **debit positive**: money into an asset, an
 expense, less owed on a liability. The home currency (`meta.currency`) gives the minor digits. A
 new Money takes it from the Mac's region (`AppleLocale` through `/usr/bin/defaults`, else the
-process's locale; `REGION_CURRENCY`), else USD. Settings offers `CURRENCIES` and takes any other
-three-letter ISO code Intl knows. Once an entry or an obligation is kept, a currency with a
+process's locale; `regionCurrency`), else USD. Settings offers `CURRENCIES` and takes any other
+three-letter ISO code Intl knows (`currencyOf`). Once an entry or an obligation is kept, a currency with a
 different number of decimals is refused; one with the same decimals relabels every amount.
 
 **Format.** Every amount and date is written the way the home currency is usually written:
-`src/currency.ts` maps each currency to its conventional locale (`CURRENCY_LOCALES`: USD en-US, EUR
-de-DE, GBP en-GB, HUF hu-HU, CHF de-CH, JPY ja-JP, CAD en-CA, AUD en-AU, …; where the region's
-language is written right to left, its English locale, so AED is en-AE). A currency not in it takes
+`src/currency.ts` gives each listed currency its decimals and conventional locale (`CURRENCIES`,
+`CURRENCY_LOCALES`: USD en-US, EUR de-DE, GBP en-GB, HUF hu-HU, CHF de-CH, JPY ja-JP, CAD en-CA, AUD
+en-AU, KWD and BHD with three decimals, …; where the region's language is written right to left, its
+English locale, so AED is en-AE). A currency not in it takes
 the Mac's locale (the same `AppleLocale`, asked once). `Currency` carries its `locale`. That locale
 gives the symbol's place, grouping and decimal mark of every amount (`money`, `amountText`), in
 Latin digits. Dates (`dateWords`, `monthWords`, `periodWords`) are English, the screens' language,
@@ -118,7 +119,13 @@ occurrence's reference ("Rent, Jan 2027") is a name stored on the expected flow 
 so it is always en-US's. Changing the currency invalidates every screen, which draws again in the
 new format; History keeps what was recorded as it was written then.
 
-`parseAmount` reads amounts as people write them in that format, with "(45.20)", "-$45.20", "€12",
+**One file in two plugins.** `src/currency.ts` is World's `src/currency.ts` too, byte for byte, so
+an amount is written and typed alike in both: it imports nothing, and each plugin wraps it (here
+`src/amounts.ts`, turning its `AmountError` into `Invalid`). Change both copies in the same change;
+`test/currency-copy.test.ts` in each repo pins the file's SHA-256 and fails, naming the other copy,
+when they drift.
+
+`parseAmount` (over `readAmount`) reads amounts as people write them in that format, with "(45.20)", "-$45.20", "€12",
 "12 EUR" and "−" too. Spaces and apostrophes always group. Of `.` and `,`, the locale's decimal mark
 (once) starts the fraction and the other only groups before it ("1.234,56" with EUR, "1,234.56" with
 USD, Indian "12,34,567.89" with INR); without the decimal mark, the other mark groups when it groups
@@ -211,7 +218,7 @@ split's amount is taken up by the posting it's seen from. `cleared` is per posti
 
 A posting's **attribution set** is `{ entry, posting, portions }`. Portions `{ amount, subject,
 subjectName, context, contextName, unclassified }` have the posting's sign and **sum exactly to
-it**. `subject` is a World thing; `context` an arrangement or a happening; each keeps the name it
+it**. `subject` is a World thing; `context` an arrangement or an event; each keeps the name it
 had. A posting without a set has one implicit unclassified portion of the whole. `unclassified`
 says nobody has said yet; a classified portion with neither subject nor context is about nothing
 in particular. World ids are digits (`^\d{1,18}$`).
@@ -224,7 +231,7 @@ several, an increase goes to the unclassified portion (or a new one) and a decre
 unclassified portion, then the last ones (`rescale`).
 
 Picking a context suggests a subject when none is chosen: for an arrangement, the first thing in its
-subject roles (`participation: "subject"`, from World's `arrangements`, subjects 1.4). A happening
+subject roles (`participation: "subject"`, from World's `arrangements`, subjects 1.4). An event
 suggests nothing (World doesn't answer who was in it), nor does a World before 1.4. Beneficiaries will be shares of a portion; they aren't kept yet.
 
 ### Counterparties
@@ -332,11 +339,11 @@ reads them from `subjects.arrangements` (World 1.4) and keeps what they mean for
 
 ## World
 
-World's `subjects` service (API 1.1 or later: `types` lists arrangements and happenings) names the
-things, arrangements and happenings Money links to: a chart's entity, a financial account's
+World's `subjects` service (API 1.6 or later: `types` lists arrangements and events, type `event`) names the
+things, arrangements and events Money links to: a chart's entity, a financial account's
 arrangement, a counterparty's thing, a portion's subject and context, an obligation's context. It
 is optional (capabilities `services` and `services.changes`, both optional). `src/world.ts` keeps
-the catalog: `subjects.list { limit: 500, types: [thing, arrangement, happening], archived: true }`
+the catalog: `subjects.list { limit: 500, types: [thing, arrangement, event], archived: true }`
 when the service becomes available (`onServiceState`), when World says its subjects changed
 (`onServiceChange`, ToolBelt 0.47 and later) and when a render finds it older than 30 seconds.
 With a provider at 1.4 or later it also asks `subjects.arrangements {}`: each arrangement's
@@ -363,7 +370,7 @@ holds it; `services` in `src/plugin.ts` wires it.
 | Param | Meaning |
 | --- | --- |
 | `ids` | 1 to 100 World subject ids (non-empty text, at most 200 characters each); repeats are answered once. |
-| `as` | `"subject"` (default): portions saying what the money was for. `"context"`: portions saying what it was part of (an arrangement or a happening). Counted separately: one call answers one of them. |
+| `as` | `"subject"` (default): portions saying what the money was for. `"context"`: portions saying what it was part of (an arrangement or an event). Counted separately: one call answers one of them. |
 | `from`, `to` | Optional `YYYY-MM-DD`, inclusive, by the entry's date (the day money moved). Without them, all time. `from` after `to` is refused. |
 | `lines` | How many of the latest lines to give per id, 0 to 20 (default 5). |
 
@@ -373,7 +380,7 @@ order asked:
 | Field | Meaning |
 | --- | --- |
 | `id` | The subject id asked. |
-| `currency`, `decimals` | The home currency's code (`"EUR"`) and its minor unit's decimals (2): every amount is in it. A consumer writes them by the same locale rule as Money (`src/currency.ts`, `formatMinor(amount, currency, decimals, currencyLocale(currency))`; World keeps an identical copy), so an amount reads alike in both plugins. |
+| `currency`, `decimals` | The home currency's code (`"EUR"`) and its minor unit's decimals (2): every amount is in it. A consumer writes them by the same locale rule as Money (`src/currency.ts`, `formatMinor(amount, { code: currency, digits: decimals, locale: currencyLocale(currency) })`; World keeps an identical copy), so an amount reads alike in both plugins. |
 | `spent` | The sum of the id's portions on expense postings (category or Uncategorized expenses), in minor units: a refund takes it down, so it can be negative. |
 | `earned` | The sum of its portions on income postings, credits made positive. |
 | `portions` | How many classified portions name the id (as `as`) in the period. |
@@ -492,6 +499,7 @@ between screens (`open-transaction`, `open-obligation`) is the person's only.
 
 ## Tests
 
+`test/currency-copy.test.ts`: `src/currency.ts` is the copy World keeps (its pinned SHA-256).
 `test/store.test.ts`: revisions and both times, unchanged changes, records by type, deletion and
 ids, stable JSON, the schema check, nested transactions rolling back together, and `seen`.
 `test/model.test.ts`: reading and showing amounts per locale family (en-US, de-DE and pt-BR, hu-HU

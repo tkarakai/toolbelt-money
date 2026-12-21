@@ -76,10 +76,10 @@ account in use asks where its postings go.
 - **Nothing is overwritten.** Money keeps every version of everything you change, with when it
   changed. A drawer's **History** shows recent changes and can revert them.
 - **World** is optional. With it, Money's subject, context, entity and arrangement fields list
-  World's people, things, arrangements and happenings; without it, Money shows the names it last
+  World's people, things, arrangements and events; without it, Money shows the names it last
   saw. Allow Money to use World's subjects in ToolBelt's plugin manager. In turn, Money offers
   World what was spent on and earned from each of your people, things, arrangements and
-  happenings (its `attributions` service, described in [docs/architecture.md](docs/architecture.md#the-attributions-service)),
+  events (its `attributions` service, described in [docs/architecture.md](docs/architecture.md#the-attributions-service)),
   once you allow World to use it.
 - **Agents** you allow in Settings → Agent Access can read Money and add or change things; each
   change asks you first.

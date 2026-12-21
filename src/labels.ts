@@ -56,6 +56,8 @@ export const N = {
 	Subject: "Subject",
 	context: "context",
 	Context: "Context",
+	/** What a context is (LifeOR2 §10.3): what the money was part of. */
+	contextIs: "an arrangement or an event",
 	document: "document",
 	documents: "documents",
 	Documents: "Documents",
@@ -169,6 +171,8 @@ export const L = {
 	opening: "Opening balance",
 	opened: "Opened",
 	arrangement: "Arrangement in World",
+	/** Under a Context field: what it takes. */
+	contextHint: `${N.contextIs.charAt(0).toUpperCase()}${N.contextIs.slice(1)} in World it was part of.`,
 	archive: "Archive",
 	unarchive: "Unarchive",
 	archiveFilter: "Archive",

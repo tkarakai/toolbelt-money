@@ -33,7 +33,7 @@ const DATE = `The day the money moved: today or earlier, not before the ${N.acco
 const CLEARED = "On when the bank shows it (on the statement): the cleared balance counts only these.";
 const TRANSFER_AMOUNT = 'How much moved from From to To, as the person writes it ("500", "1,250.00"); always positive.';
 const SUBJECT = `The World thing it was for (the car, the house, a person), by World's id or label (Vocabulary "world-things"), or "" for none. Naming one classifies it.`;
-const CONTEXT = `The World arrangement or happening it was part of (a lease, an insurance, a trip), by World's id or label (Vocabulary "world-contexts"), or "" for none. Picking one may suggest its ${N.Subject.toLowerCase()}.`;
+const CONTEXT = `The World arrangement or event it was part of (a lease, an insurance, a trip), by World's id or label (Vocabulary "world-contexts"), or "" for none. Picking one may suggest its ${N.Subject.toLowerCase()}.`;
 const PORTIONS_FACT = `The ${N.posting}'s attribution has several ${N.portions}: they're changed in the drawer's ${N.Attribution}.`;
 const CLASSIFIED = `On once someone has said what it was for; off is unclassified. On with neither a ${N.Subject.toLowerCase()} nor a ${N.Context.toLowerCase()}: about nothing in particular.`;
 
@@ -77,7 +77,7 @@ const OBLIGATION_FIELDS = {
 	reference: { label: L.reference, type: "text" as const, describe: "The invoice's number or a name for it (INV-2231, December rent)." },
 	amount: { label: L.original, type: "text" as const, describe: `The original amount owed, as the person writes it in the home currency's format ("1,800.00" with USD); always positive. Credits and fees are ${N.adjustments}.` },
 	due: { label: L.due, type: "datetime" as const, time: false, describe: "The day it is due." },
-	context: { label: L.context, type: "combobox" as const, options: { vocabulary: "world-contexts" }, describe: `The World arrangement or happening it comes from (a lease, a job), or "" for none.` },
+	context: { label: L.context, type: "combobox" as const, options: { vocabulary: "world-contexts" }, describe: `The World arrangement or event it comes from (a lease, a job), or "" for none.` },
 	notes: { label: L.notes, type: "textarea" as const },
 };
 const PORTION_FIELDS = {
@@ -427,7 +427,7 @@ export const ui = declarePlugin({
 		counterparties: { describe: `The ${N.counterparties}, by name`, entries: () => lists.counterparties() },
 		"counterparty-names": { describe: `A ${N.counterparty}, by name: one of them, or a new name, which adds it`, entries: () => lists.counterparties().map((p) => ({ id: p.label, label: p.label })) },
 		"world-things": { describe: "World's people and things (and those Money links to), by World's id", entries: () => lists.things() },
-		"world-contexts": { describe: "World's arrangements and happenings, by World's id", entries: () => lists.contexts() },
+		"world-contexts": { describe: "World's arrangements and events, by World's id", entries: () => lists.contexts() },
 		"world-arrangements": { describe: "World's arrangements, by World's id", entries: () => lists.arrangements() },
 		"open-obligations": { describe: `${N.Obligations} still owed, by their ${N.counterparty}, reference and due date`, entries: () => lists.openObligations() },
 		"settle-postings": { describe: `${N.Entries} with money left to apply to ${N.obligations}: their date, ${N.counterparty}, amount and ${N.account}`, entries: () => lists.settlePostings() },

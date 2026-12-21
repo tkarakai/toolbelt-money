@@ -8,7 +8,7 @@
 // recorded. A record's state now is its newest revision. Ids come from one AUTOINCREMENT
 // sequence, so a deleted record's id is never given to another, of any type.
 //
-// `seen` is not a fact: it keeps the names World last gave the things, arrangements and happenings
+// `seen` is not a fact: it keeps the names World last gave the things, arrangements and events
 // Money links to, so the screens read without World. It changes in place.
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";

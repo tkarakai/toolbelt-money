@@ -131,7 +131,7 @@ export const ENTRY = "entry";
 
 /**
  * A portion of a posting's attribution: its amount (the posting's sign), the World thing it was
- * for (`subject`), the arrangement or happening it was part of (`context`), each with the name it
+ * for (`subject`), the arrangement or event it was part of (`context`), each with the name it
  * had then. `unclassified` says nobody has said yet; a classified portion with neither is about
  * nothing in particular. Beneficiaries will be shares of a portion.
  */
