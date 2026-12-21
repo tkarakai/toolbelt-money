@@ -18,6 +18,7 @@ on one Mac, in one currency: no bank connections, no accounts and no sharing.
 | `src/model.ts` | What Money keeps and its rules: charts, ledger accounts, financial accounts, entries, attribution, counterparties, documents, obligations. |
 | `src/amounts.ts` | Currencies, parsing and showing amounts, dates and the size limits. |
 | `src/world.ts` | World's `subjects` service as Money uses it: the catalog, names last seen, suggestions, arrangements in detail. |
+| `src/attributions.ts` | The `attributions` service Money provides: its params, answers and the fingerprints its change signals compare. |
 | `src/schedules.ts` | World's commitment schedules read into occurrences for each chart: roles on a day, shares, segments, keys. |
 | `src/store.ts` | The SQLite database: records and their revisions (World's store), and World's names last seen. |
 | `src/sample.ts` | The fictional data a sandboxed profile starts with. |
@@ -318,12 +319,56 @@ when the service becomes available (`onServiceState`), when World says its subje
 (`onServiceChange`, ToolBelt 0.47 and later) and when a render finds it older than 30 seconds.
 With a provider at 1.4 or later it also asks `subjects.arrangements {}`: each arrangement's
 subject things, for suggestions, and its commitment schedules, which `arranged` brings expected
-flows and obligations in step with (above). It draws again when the answer or Money changed. Money sends World nothing of its own.
+flows and obligations in step with (above). It draws again when the answer or Money changed. Money sends World nothing of its own
+through `subjects`; what World reads from Money goes through `attributions` (below), when the
+person allows World to use it.
 
 The names World last gave the subjects Money links to are kept in `seen` (World's fields write it
 when a subject is chosen; a catalog answer refreshes those already there), so without World the
 screens still show them. Choices list World's catalog and every linked id; one World no longer lists
 reads "(not in World)". Without World, a World field takes only what Money links to already.
+
+## The attributions service
+
+Money provides `attributions` (API 1.0.0, in `services.provides`; capability `services`, with
+`services.changes` for its signals): what its books say about World's subjects, for World's
+drawers. It reads and keeps nothing for a caller (`forget` has nothing to delete), and it answers
+every allowed caller alike: the books are the person's, not a caller's. `src/attributions.ts`
+holds it; `services` in `src/plugin.ts` wires it.
+
+**`about { ids, as?, from?, to?, lines? }`**
+
+| Param | Meaning |
+| --- | --- |
+| `ids` | 1 to 100 World subject ids (non-empty text, at most 200 characters each); repeats are answered once. |
+| `as` | `"subject"` (default): portions saying what the money was for. `"context"`: portions saying what it was part of (an arrangement or a happening). Counted separately: one call answers one of them. |
+| `from`, `to` | Optional `YYYY-MM-DD`, inclusive, by the entry's date (the day money moved). Without them, all time. `from` after `to` is refused. |
+| `lines` | How many of the latest lines to give per id, 0 to 20 (default 5). |
+
+Answer: `{ as, from, to, items }` (`from`/`to` `null` when not given), one item per id in the
+order asked:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | The subject id asked. |
+| `currency`, `decimals` | The home currency's code (`"EUR"`) and its minor unit's decimals (2): every amount is in it. |
+| `spent` | The sum of the id's portions on expense postings (category or Uncategorized expenses), in minor units: a refund takes it down, so it can be negative. |
+| `earned` | The sum of its portions on income postings, credits made positive. |
+| `portions` | How many classified portions name the id (as `as`) in the period. |
+| `lines` | The latest portions, newest first (by date, then the later entry): `{ entry, date, amount, counterparty, account, chart, screen, select }`. `amount` is signed as money in (+) or out (−) of the books: spent negative, earned positive. `counterparty` is the entry's (`""` without one), `account` the ledger account's label in its chart (`"Food: Groceries"`), `chart` its chart's name. `screen` (`"transactions"`) and `select` (the entry's id as text) show the entry: `ctx.navigate(screen, { plugin: "money", select })`. |
+
+Only classified portions of income and expense postings count, on every chart; opening entries,
+transfers and unclassified portions never do. An id Money has nothing for answers zeros and no
+lines. Params are checked as untrusted input: a bad one answers `invalid`.
+
+**Change signals.** After a write has committed (on a later tick), Money compares a fingerprint
+of what `about` could answer for each subject and context id over all time (each portion's entry,
+posting, date, type, amount, counterparty, account and chart, and the currency) with the one
+consumers last heard, and notifies `{ ids }` with the ids that differ (subject and context ids
+alike), or with no ids when more than 100 differ. A change that touches no attributed portion,
+such as marking a posting cleared, says nothing. Changes made by reverting from the history are
+writes too and are told the same way. Hosts without `services.changes` get no signals; consumers
+ask again when they show a drawer.
 
 ## Screens
 
@@ -434,7 +479,10 @@ counterparty and its default category, the sign rule, World subjects and context
 names kept without World, a change signal), World's schedules (Upcoming and obligations, Settle it,
 a rent change, without World, a new day, deletion, another currency), splits and portions, both kinds of transfer, settling
 from either side, Clear, Archive and Void with their reverts, Settings' currency, charts and
-ledger accounts, the map's effects, the vocabularies and the sandbox sample.
+ledger accounts, the attributions service (totals as subject and context, a period, lines and
+where they open, refused params, `forget`) and its change signals (the ids a committed change
+touched, nothing for an unrelated change or without `services.changes`), the map's effects, the
+vocabularies and the sandbox sample.
 `scripts/verify-package.ts` runs the built archive as ToolBelt does, adds an account and a
 transaction through events and checks `money.sqlite` keeps the account, its opening entry and the
 transaction's balanced entry.

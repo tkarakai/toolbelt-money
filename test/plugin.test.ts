@@ -904,6 +904,89 @@ test("a schedule in another currency is named, not used; the Status filter's Upc
 	expect(upcoming().rows.map((r: any) => text(r.cells.due))).toEqual(["Feb 1, 2027", "Mar 1, 2027", "Apr 1, 2027"]);
 });
 
+// ── The attributions service ──
+
+/** The books with attributions: the Dec 10 groceries for the Honda Civic, part of Dec 3's for it on the Summer trip, the salary for Northwind Studio. */
+function attributed(m: Money) {
+	books(m);
+	const [dec10, dec3, nov25] = m.entries();
+	m.replaceAttribution(dec10.id, 2, [{ amount: 1_299, subject: "2", subjectName: "Honda Civic", context: null, contextName: "", unclassified: false }]);
+	m.replaceAttribution(dec3.id, 2, [
+		{ amount: 2_520, subject: null, subjectName: "", context: null, contextName: "", unclassified: true },
+		{ amount: 2_000, subject: "2", subjectName: "Honda Civic", context: "4", contextName: "Summer trip", unclassified: false },
+	]);
+	m.replaceAttribution(nov25.id, 2, [{ amount: -300_000, subject: "5", subjectName: "Northwind Studio", context: null, contextName: "", unclassified: false }]);
+}
+const WORLD_CALLER = { caller: { plugin: "world", name: "World", repo: "tkarakai/toolbelt-world" } };
+const about = async (params: unknown) => {
+	const answer = await host!.call("attributions", "about", params, WORLD_CALLER);
+	if (!answer.ok) throw new Error(answer.error.code);
+	return (answer.data as { items: any[] }).items;
+};
+const settle = () => new Promise((r) => setTimeout(r, 10));
+
+test("attributions: spent and earned per subject or context, in a period, with the latest lines and where they open", async () => {
+	await start(attributed);
+	const [dec10, dec3] = withMoney((m) => m.entries().map((e) => String(e.id)));
+	const [civic, trip, studio, none] = await about({ ids: ["2", "4", "5", "99"] });
+	expect(civic).toEqual({
+		id: "2",
+		currency: "USD",
+		decimals: 2,
+		spent: 3_299,
+		earned: 0,
+		portions: 2,
+		lines: [
+			{ entry: Number(dec10), date: "2026-12-10", amount: -1_299, counterparty: "Greenleaf Market", account: "Food: Groceries", chart: "Personal", screen: "transactions", select: dec10 },
+			{ entry: Number(dec3), date: "2026-12-03", amount: -2_000, counterparty: "Greenleaf Market", account: "Food: Groceries", chart: "Personal", screen: "transactions", select: dec3 },
+		],
+	});
+	// The Summer trip is a context, not what anything was for.
+	expect(trip).toMatchObject({ spent: 0, earned: 0, portions: 0, lines: [] });
+	expect(studio).toMatchObject({ spent: 0, earned: 300_000, portions: 1, lines: [{ amount: 300_000, account: "Salary" }] });
+	expect(none).toEqual({ id: "99", currency: "USD", decimals: 2, spent: 0, earned: 0, portions: 0, lines: [] });
+	expect((await about({ ids: ["4"], as: "context" }))[0]).toMatchObject({ spent: 2_000, portions: 1, lines: [{ select: dec3 }] });
+	expect((await about({ ids: ["2"], from: "2026-12-05", to: "2026-12-31" }))[0]).toMatchObject({ spent: 1_299, portions: 1 });
+	expect((await about({ ids: ["2"], lines: 1 }))[0].lines).toHaveLength(1);
+	expect((await about({ ids: ["2"], lines: 0 }))[0]).toMatchObject({ spent: 3_299, lines: [] });
+	for (const bad of [{}, { ids: [] }, { ids: [2] }, { ids: ["2"], as: "beneficiary" }, { ids: ["2"], from: "Dec 1" }, { ids: ["2"], from: "2026-12-31", to: "2026-12-01" }, { ids: ["2"], lines: 21 }, null])
+		expect(await host!.call("attributions", "about", bad, WORLD_CALLER)).toMatchObject({ ok: false, error: { code: "invalid" } });
+	expect(await host!.forget("attributions", WORLD_CALLER.caller)).toMatchObject({ ok: true });
+});
+
+test("attributions: a committed change tells consumers which subjects and contexts it touched, once", async () => {
+	await start(attributed);
+	await settle();
+	expect(host!.serviceNotifies).toEqual([]);
+	const dec3 = withMoney((m) => String(m.entries()[1].id));
+	// Splitting off part of the Dec 3 groceries for the Honda Civic on the Summer trip changes both.
+	await event(T, "split-attribution", { rowId: dec3 });
+	await draft(T, "portion-draft", "amount", "5");
+	await draft(T, "portion-draft", "subject", "Honda Civic");
+	await draft(T, "portion-draft", "context", "Summer trip");
+	await event(T, "save-portion-split", { dialog: "portion-split" });
+	await settle();
+	expect(host!.serviceNotifies).toEqual([{ service: "attributions", ids: ["2", "4"] }]);
+	expect((await about({ ids: ["2"] }))[0]).toMatchObject({ spent: 3_799, portions: 3 });
+	// A change that touches no attributed portion (marking a posting cleared) says nothing.
+	await event(T, "clear", { rowId: withMoney((m) => String(m.entries()[0].id)) });
+	await settle();
+	expect(host!.serviceNotifies).toHaveLength(1);
+	// Deleting the salary takes Northwind Studio's earnings away.
+	const nov25 = withMoney((m) => String(m.entries().at(-1)!.id));
+	await event(T, "delete-transaction", { rowId: nov25 });
+	await settle();
+	expect(host!.serviceNotifies.at(-1)).toEqual({ service: "attributions", ids: ["5"] });
+	// Without services.changes, nothing is sent.
+	host!.close();
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock, locale: () => "en-US" }), { services: { subjects: world() } });
+	await host.hello(CAPS.filter((c) => c !== "services.changes"));
+	await host.open(T);
+	await event(T, "delete-transaction", { rowId: dec3 });
+	await settle();
+	expect(host.serviceNotifies).toEqual([]);
+});
+
 // ── Sandbox, hosts and the map ──
 
 test("a sandboxed profile starts with the fictional sample once; receipts only say what they'd open", async () => {
