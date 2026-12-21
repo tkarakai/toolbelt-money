@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { amountText, checkPath, currencyOf, DEFAULT_CATEGORIES, defaultCurrency, money, Money, parseAmount, rescale, unclassified, type Entry } from "../src/model";
+import { CURRENCY_LOCALES } from "../src/currency";
+import { amountText, checkPath, CURRENCIES, currencyOf, DEFAULT_CATEGORIES, dateWords, defaultCurrency, money, Money, monthWords, parseAmount, periodWords, rescale, unclassified, type Entry } from "../src/model";
 import { Invalid, Store } from "../src/store";
 
 let dir: string;
@@ -23,7 +24,7 @@ afterEach(() => {
 });
 
 const USD = currencyOf("USD")!;
-const cents = (v: unknown) => parseAmount(v, 2);
+const cents = (v: unknown) => parseAmount(v, USD);
 const personal = () => m.charts()[0].id;
 const checking = () => m.addAccount({ name: "Everyday checking", opened: "2026-11-01", opening: 100_000 });
 const category = (label: string) => m.categoryNamed(label)!.id;
@@ -32,39 +33,109 @@ const lines = (e: Entry | undefined) => m.entry(e!.id)!.postings.map((p) => [m.l
 
 // ── currency and amounts ──
 
-test("amounts are read as people write them, in minor units with the sign they were written with", () => {
+test("amounts are read as people write them in the currency's format, in minor units with the sign they were written with", () => {
+	// en-US (USD): "." is the decimal mark, "," groups.
 	expect(cents("45.20")).toEqual({ minor: 4520, sign: 0 });
 	expect(cents("-45.2")).toEqual({ minor: 4520, sign: -1 });
 	expect(cents("+20")).toEqual({ minor: 2000, sign: 1 });
 	expect(cents("1,234.56")).toEqual({ minor: 123456, sign: 0 });
-	expect(cents("1.234,56")).toEqual({ minor: 123456, sign: 0 });
-	expect(cents("1 234,56")).toEqual({ minor: 123456, sign: 0 });
+	expect(cents("1 234.56")).toEqual({ minor: 123456, sign: 0 });
 	expect(cents("1'234.56")).toEqual({ minor: 123456, sign: 0 });
 	expect(cents("(12.50)")).toEqual({ minor: 1250, sign: -1 });
 	expect(cents("$12")).toEqual({ minor: 1200, sign: 0 });
 	expect(cents("-$1,000")).toEqual({ minor: 100000, sign: -1 });
-	expect(cents("€ 9,99")).toEqual({ minor: 999, sign: 0 });
+	expect(cents("−$1,000")).toEqual({ minor: 100000, sign: -1 });
 	expect(cents("12.50 USD")).toEqual({ minor: 1250, sign: 0 });
 	expect(cents("1,234")).toEqual({ minor: 123400, sign: 0 });
-	expect(cents("1.234")).toEqual({ minor: 123400, sign: 0 });
 	expect(cents("1,234,567")).toEqual({ minor: 123456700, sign: 0 });
 	expect(cents(".5")).toEqual({ minor: 50, sign: 0 });
 	expect(cents(-3.5)).toEqual({ minor: 350, sign: -1 });
-	expect(parseAmount("1,500", 0)).toEqual({ minor: 1500, sign: 0 });
-	expect(parseAmount("1.250", 3)).toEqual({ minor: 1250, sign: 0 });
-	for (const bad of ["", "abc", "12.3456", "1,23,4", "--5", "(-5)", "12.3.4", "1e5"]) expect(() => cents(bad)).toThrow(Invalid);
-	expect(() => parseAmount("12.5", 0)).toThrow("whole units");
+	// A single comma that can't group is another locale's decimal mark.
+	expect(cents("1,5")).toEqual({ minor: 150, sign: 0 });
+	for (const bad of ["", "abc", "12.3456", "1,23,4", "--5", "(-5)", "12.3.4", "1e5", "1.234,56"]) expect(() => cents(bad)).toThrow(Invalid);
+	expect(() => cents("1.234,56")).toThrow('written as USD amounts are ("1,234.56")');
 	expect(() => cents("12.3456")).toThrow("at most 2 decimals");
-	expect(cents("12.345")).toEqual({ minor: 1234500, sign: 0 });
+	expect(() => cents("12.345")).toThrow("at most 2 decimals");
 	expect(() => cents("9999999999999999")).toThrow("too large");
+	// Whole units and three decimals keep "." and "," as their locales do.
+	expect(parseAmount("1,500", currencyOf("JPY")!)).toEqual({ minor: 1500, sign: 0 });
+	expect(() => parseAmount("12.5", currencyOf("JPY")!)).toThrow("whole units");
+	expect(parseAmount("1.250", currencyOf("KWD")!)).toEqual({ minor: 1250, sign: 0 });
+	expect(parseAmount("1,250", currencyOf("KWD")!)).toEqual({ minor: 1250000, sign: 0 });
 });
 
-test("amounts read in the currency, with a real minus sign and a plus for money in", () => {
+test("with EUR (de-DE) and BRL (pt-BR) \",\" is the decimal mark and \".\" groups", () => {
+	const EUR = currencyOf("EUR")!;
+	const eur = (v: string) => parseAmount(v, EUR);
+	expect(eur("1.234,56")).toEqual({ minor: 123456, sign: 0 });
+	expect(eur("1,5")).toEqual({ minor: 150, sign: 0 });
+	expect(eur("-12,30 €")).toEqual({ minor: 1230, sign: -1 });
+	expect(eur("€ 9,99")).toEqual({ minor: 999, sign: 0 });
+	expect(eur("1.234")).toEqual({ minor: 123400, sign: 0 });
+	expect(eur("1.234.567")).toEqual({ minor: 123456700, sign: 0 });
+	expect(eur("1 234,56")).toEqual({ minor: 123456, sign: 0 });
+	// A single "." that can't group is read as the decimal mark: a plain number works too.
+	expect(eur("12.50")).toEqual({ minor: 1250, sign: 0 });
+	expect(eur("1234.5")).toEqual({ minor: 123450, sign: 0 });
+	expect(() => eur("1,234.56")).toThrow('written as EUR amounts are ("1.234,56")');
+	expect(() => eur("1,234")).toThrow("at most 2 decimals");
+	expect(() => eur("1,2,3")).toThrow(Invalid);
+	expect(parseAmount("R$ 1.234,56", currencyOf("BRL")!)).toEqual({ minor: 123456, sign: 0 });
+});
+
+test("with HUF (hu-HU) and SEK (sv-SE) spaces group and \",\" is the decimal mark; CHF (de-CH) groups with apostrophes; INR groups the Indian way", () => {
+	const HUF = currencyOf("HUF")!;
+	expect(parseAmount("1 234,56 Ft", HUF)).toEqual({ minor: 123456, sign: 0 });
+	expect(parseAmount("1\u00a0234,5", HUF)).toEqual({ minor: 123450, sign: 0 });
+	expect(parseAmount("12 500", HUF)).toEqual({ minor: 1250000, sign: 0 });
+	expect(parseAmount("1.234,56", HUF)).toEqual({ minor: 123456, sign: 0 });
+	expect(parseAmount("−1 234,56 kr", currencyOf("SEK")!)).toEqual({ minor: 123456, sign: -1 });
+	expect(parseAmount("CHF 1'234.50", currencyOf("CHF")!)).toEqual({ minor: 123450, sign: 0 });
+	expect(parseAmount("1’234.50", currencyOf("CHF")!)).toEqual({ minor: 123450, sign: 0 });
+	expect(parseAmount("₹12,34,567.89", currencyOf("INR")!)).toEqual({ minor: 123456789, sign: 0 });
+});
+
+test("amounts show in the currency's locale, with a real minus sign and a plus for money in; fields show them for editing, and read back", () => {
 	expect(money(-123456, USD)).toBe("−$1,234.56");
 	expect(money(2000, USD, true)).toBe("+$20.00");
-	expect(money(1200, currencyOf("JPY")!)).toBe("¥1,200");
+	expect(money(0, USD, true)).toBe("$0.00");
 	expect(amountText(-123456, USD)).toBe("-1,234.56");
+	const EUR = currencyOf("EUR")!;
+	expect(money(-123456, EUR)).toBe("−1.234,56\u00a0€");
+	expect(money(2000, EUR, true)).toBe("+20,00\u00a0€");
+	expect(amountText(123456, EUR)).toBe("1.234,56");
+	const HUF = currencyOf("HUF")!;
+	expect(money(123456, HUF)).toBe("1234,56\u00a0Ft");
+	expect(money(12_345_678, HUF)).toBe("123\u00a0456,78\u00a0Ft");
+	expect(amountText(-12_345_678, HUF)).toBe("-123\u00a0456,78");
+	expect(money(-123456, currencyOf("GBP")!)).toBe("−£1,234.56");
+	expect(money(123450, currencyOf("CHF")!)).toBe("CHF\u00a01'234.50");
+	expect(money(1200, currencyOf("JPY")!)).toBe("￥1,200");
+	expect(money(123456789, currencyOf("INR")!)).toBe("₹12,34,567.89");
+	expect(money(-123450, currencyOf("AED")!)).toBe("−AED\u00a01,234.50");
 	expect(amountText(5, currencyOf("KWD")!)).toBe("0.005");
+	// What a field shows reads back as the same amount, in every listed currency.
+	for (const c of CURRENCIES) for (const minor of [0, 5, 123_456, -98_765_432]) expect(parseAmount(amountText(minor, c), c)).toEqual({ minor: Math.abs(minor), sign: minor < 0 ? -1 : 0 });
+});
+
+test("every listed currency has its locale; one currency.ts doesn't know takes the Mac's", () => {
+	for (const c of CURRENCIES) expect(CURRENCY_LOCALES[c.code]).toBe(c.locale);
+	expect(currencyOf("XAU", "hu-HU")!.locale).toBe("hu-HU");
+	expect(currencyOf("XAU", "en_GB")!.locale).toBe("en-GB");
+	expect(currencyOf("usd", "hu-HU")!.locale).toBe("en-US");
+});
+
+test("dates are written in English in the order the currency's region writes them, on the Gregorian calendar", () => {
+	expect(dateWords("2027-03-03", USD)).toBe("Mar 3, 2027");
+	expect(dateWords("2027-03-03", currencyOf("GBP")!)).toBe("3 Mar 2027");
+	expect(dateWords("2027-03-03", currencyOf("EUR")!)).toBe("3. Mar 2027");
+	expect(dateWords("2027-03-03", currencyOf("HUF")!)).toBe("2027. Mar 3.");
+	expect(dateWords("2027-03-03", currencyOf("THB")!)).toBe("3 Mar 2027");
+	expect(dateWords("2027-03-03", currencyOf("SAR")!)).toContain("2027");
+	expect(monthWords("2026-12-01", USD)).toBe("December 2026");
+	expect(monthWords("2026-12-01", currencyOf("HUF")!)).toBe("2026. December");
+	// Kept text (a schedule's reference) has one form.
+	expect(periodWords("2027-01-01", undefined)).toBe("Jan 2027");
 });
 
 test("the currency starts as the locale's region's, once; any ISO code can be set, but not one that changes kept amounts", () => {
@@ -110,8 +181,8 @@ test("a new Money has the person's chart with its system accounts and default ca
 test("charts: one per reporting entity, each with its own ledger accounts; labels name the chart once there are several", () => {
 	const acme = m.addChart({ name: "Acme Ltd", entity: "42", entityName: "Acme Ltd" });
 	expect(m.charts().map((c) => c.name)).toEqual(["Personal", "Acme Ltd"]);
-	expect(() => m.addChart({ name: "acme ltd" })).toThrow("There's a chart named Acme Ltd already.");
-	expect(() => m.addChart({ name: "Other", entity: "42" })).toThrow("one chart per reporting entity");
+	expect(() => m.addChart({ name: "acme ltd" })).toThrow("There's a chart of accounts named Acme Ltd already.");
+	expect(() => m.addChart({ name: "Other", entity: "42" })).toThrow("Acme Ltd keeps that reporting entity's books already: one chart of accounts per reporting entity.");
 	expect(() => m.addChart({ name: "Bad", entity: "not-an-id" })).toThrow("isn't one of World's");
 	expect(m.categories(acme.id).map((l) => l.name)).toContain("Salaries");
 	const labels = m.ledgerLabels();
@@ -128,16 +199,16 @@ test("charts: one per reporting entity, each with its own ledger accounts; label
 	expect(() => m.deleteChart(personal())).toThrow("only chart");
 	const used = m.addChart({ name: "Used Ltd" });
 	m.addAccount({ name: "Used checking", chart: used.id });
-	expect(() => m.deleteChart(used.id)).toThrow("It has 1 account: delete them first.");
+	expect(() => m.deleteChart(used.id)).toThrow("It has 1 financial account: delete them first.");
 });
 
 test("categories: groups one level deep and of one type, unique among siblings; system and account ledgers can only be renamed", () => {
 	const home = category("Home");
 	const pets = m.addLedger({ chart: personal(), name: "Pets", parent: home });
 	expect(pets.type).toBe("expense");
-	expect(() => m.addLedger({ chart: personal(), name: "Vet", parent: pets.id })).toThrow("groups are one level deep");
-	expect(() => m.addLedger({ chart: personal(), name: "utilities", parent: home })).toThrow("There's a category named Utilities in that group already.");
-	expect(() => m.addLedger({ chart: personal(), name: "Bonus", type: "income", parent: home })).toThrow("an expense group");
+	expect(() => m.addLedger({ chart: personal(), name: "Vet", parent: pets.id })).toThrow("Pets is under a parent account itself: ledger accounts are one level deep.");
+	expect(() => m.addLedger({ chart: personal(), name: "utilities", parent: home })).toThrow("There's a ledger account named Utilities under Home already.");
+	expect(() => m.addLedger({ chart: personal(), name: "Bonus", type: "income", parent: home })).toThrow("Home is an expense ledger account.");
 	expect(() => m.addLedger({ chart: personal(), name: "House", type: "asset" })).toThrow("income or expense");
 	m.changeLedger(category("Food"), { type: "income" });
 	expect(m.ledger(category("Groceries"))!.type).toBe("income");
@@ -175,8 +246,8 @@ test("a financial account is metadata on its asset or liability ledger account, 
 	expect(m.opening(a.id)).toBe(100_000);
 	const card = m.addAccount({ name: "Visa card", kind: "credit", opening: -30_000, opened: "2026-11-01" });
 	expect(m.ledger(card.ledger)!.type).toBe("liability");
-	expect(() => m.addAccount({ name: " everyday  CHECKING " })).toThrow("There's an account named Everyday checking already.");
-	expect(() => m.addAccount({ name: "Card", kind: "bitcoin" as never })).toThrow("An account is checking, savings, credit card, cash, loan or other.");
+	expect(() => m.addAccount({ name: " everyday  CHECKING " })).toThrow("There's a financial account named Everyday checking already.");
+	expect(() => m.addAccount({ name: "Card", kind: "bitcoin" as never })).toThrow("A financial account is checking, savings, credit card, cash, loan or other.");
 	expect(() => m.addAccount({ name: "Card", opened: "2026-12-20" })).toThrow("can't be after today");
 	expect(m.addAccount({ name: "Wallet" }).opened).toBe("2026-12-19");
 	expect(m.openingEntry(m.accountNamed("wallet")!.id)).toBeUndefined();
@@ -234,7 +305,7 @@ test("an entry is money that moved: today or earlier, not before an account open
 	expect(() => m.addTransaction({ account: a.id, amount: -100, date: "2026-10-01" })).toThrow("opened on Nov 1, 2026");
 	expect(() => m.addTransaction({ account: a.id, amount: 0 })).toThrow("can't be zero");
 	expect(() => m.addEntry({ postings: [{ ledger: a.ledger, amount: -100 }, { ledger: groceries, amount: 90 }] })).toThrow("don't balance");
-	expect(() => m.addEntry({ postings: [{ ledger: groceries, amount: 100 }, { ledger: category("Salary"), amount: -100 }] })).toThrow("one of your accounts");
+	expect(() => m.addEntry({ postings: [{ ledger: groceries, amount: 100 }, { ledger: category("Salary"), amount: -100 }] })).toThrow("A journal entry moves money in or out of one of your financial accounts.");
 	const e = m.addTransaction({ account: a.id, amount: -4_520, date: "2026-12-03", category: groceries });
 	expect(lines(e)).toEqual([["Everyday checking", -4_520], ["Groceries", 4_520]]);
 	expect(m.shape(e)).toBe("simple");
@@ -276,7 +347,7 @@ test("splits: added, changed and removed on the entry seen from an account, whic
 	m.addSplit(e.id, 1, { ledger: savings.ledger, amount: 1_000 });
 	expect(m.balance(savings.id).balance).toBe(1_000);
 	expect(() => m.addSplit(e.id, 1, { ledger: savings.ledger, amount: 5 })).toThrow("Savings is in it already");
-	expect(() => m.addSplit(e.id, 1, { ledger: m.systemLedger(personal(), "opening").id, amount: 5 })).toThrow("a category or one of your accounts");
+	expect(() => m.addSplit(e.id, 1, { ledger: m.systemLedger(personal(), "opening").id, amount: 5 })).toThrow("A posting is an income or expense ledger account or one of your financial accounts.");
 	// Changing the total puts the difference on an uncategorized split.
 	m.setAmount(e.id, 1, -14_000);
 	expect(lines(e).at(-1)).toEqual(["Uncategorized expenses", 1_000]);
@@ -285,7 +356,7 @@ test("splits: added, changed and removed on the entry seen from an account, whic
 	m.removeSplit(e.id, 1, 3);
 	expect(lines(e)).toEqual([["Everyday checking", -10_000], ["Groceries", 9_000], ["Savings", 1_000]]);
 	m.removeSplit(e.id, 1, 4);
-	expect(() => m.removeSplit(e.id, 1, 2)).toThrow("only split");
+	expect(() => m.removeSplit(e.id, 1, 2)).toThrow("It is the only posting: change it instead.");
 });
 
 test("a transfer in one chart is two postings; changing it keeps them equal and opposite", () => {
@@ -299,8 +370,8 @@ test("a transfer in one chart is two postings; changing it keeps them equal and 
 	expect(m.perspective(t, [savings.id]).ledger).toBe(savings.ledger);
 	m.changeTransfer(t.id, { to: wallet.id, amount: 6_000, notes: "Cash" });
 	expect(lines(t)).toEqual([["Everyday checking", -6_000], ["Wallet", 6_000]]);
-	expect(() => m.changeTransfer(t.id, { to: a.id })).toThrow("between two accounts");
-	expect(() => m.addTransfer({ from: a.id, to: a.id, amount: 1 })).toThrow("between two accounts");
+	expect(() => m.changeTransfer(t.id, { to: a.id })).toThrow("A transfer moves money between two financial accounts: choose another one.");
+	expect(() => m.addTransfer({ from: a.id, to: a.id, amount: 1 })).toThrow("A transfer moves money between two financial accounts: choose another one.");
 });
 
 test("a transfer across charts posts in both, each balanced by its own counter-account (Between charts unless chosen)", () => {
@@ -340,7 +411,7 @@ test("entries list newest first; deleting one takes its attribution, settlements
 	m.deleteEntry(first.id);
 	expect(m.attributionsOf(first.id)).toEqual([]);
 	expect(m.documentsOf({ entry: first.id })).toEqual([]);
-	expect(() => m.deleteEntry(m.openingEntry(a.id)!.id)).toThrow("changed on its account");
+	expect(() => m.deleteEntry(m.openingEntry(a.id)!.id)).toThrow("An opening balance is changed on its financial account.");
 });
 
 // ── attribution ──
@@ -352,7 +423,7 @@ test("attribution: portions sum to the posting with its sign; replacing a set is
 	expect(m.unclassifiedIn(m.entry(e.id)!)).toBe(true);
 	const car = { subject: "7", subjectName: "Blue hatchback", context: "9", contextName: "Car insurance", unclassified: false };
 	m.replaceAttribution(e.id, 2, [{ ...car, amount: 9_000 }, unclassified(3_000)]);
-	expect(() => m.replaceAttribution(e.id, 2, [{ ...car, amount: 9_000 }])).toThrow("add up to 9000 minor units, not the posting's 12000");
+	expect(() => m.replaceAttribution(e.id, 2, [{ ...car, amount: 9_000 }])).toThrow("The portions add up to $90.00, not the posting's $120.00.");
 	expect(() => m.replaceAttribution(e.id, 2, [{ ...car, amount: 13_000 }, unclassified(-1_000)])).toThrow("the posting's sign");
 	expect(() => m.replaceAttribution(e.id, 2, [{ ...car, subject: "x", amount: 12_000 }])).toThrow("isn't one of World's");
 	const record = m.attributionRecord(e.id, 2)!;
@@ -398,13 +469,13 @@ test("counterparties have unique names, a default category and an optional World
 	const a = checking();
 	const c = m.addCounterparty({ name: "Northside Garage", ledger: category("Car upkeep"), subject: "5", subjectName: "Northside Garage" });
 	expect(() => m.addCounterparty({ name: "northside  garage" })).toThrow("There's a counterparty named Northside Garage already.");
-	expect(() => m.addCounterparty({ name: "X", ledger: m.systemLedger(personal(), "opening").id })).toThrow("category is no longer here");
+	expect(() => m.addCounterparty({ name: "X", ledger: m.systemLedger(personal(), "opening").id })).toThrow("That ledger account is no longer here.");
 	const e = m.addTransaction({ account: a.id, amount: -100, counterparty: c.id });
 	expect(m.deleteCounterparty(c.id)!.entries.map((x) => x.id)).toEqual([e.id]);
 	expect(m.entry(e.id)!.counterparty).toBeNull();
 	const d = m.addCounterparty({ name: "Client" });
 	m.addObligation({ chart: personal(), creditor: { kind: "entity" }, debtor: { kind: "counterparty", id: d.id }, due: "2027-01-01", amount: 100 });
-	expect(() => m.deleteCounterparty(d.id)).toThrow("party to an obligation");
+	expect(() => m.deleteCounterparty(d.id)).toThrow("It is a party to a monetary obligation: delete it first.");
 });
 
 test("documents link to the person's files where they are, on an entry or an obligation; paths are made absolute", () => {
@@ -420,7 +491,7 @@ test("documents link to the person's files where they are, on an entry or an obl
 	expect(m.filePath(sample)).toBe(join(dir, "Sample receipts/x.txt"));
 	expect(m.shownPath(sample)).toBe("Money data/Sample receipts/x.txt");
 	expect(m.receiptCounts().get(e.id)).toBe(2);
-	expect(() => m.addDocument({ path: "/tmp/x" })).toThrow("linked to a transaction or an obligation");
+	expect(() => m.addDocument({ path: "/tmp/x" })).toThrow("A document is linked to a journal entry or a monetary obligation.");
 });
 
 // ── obligations ──
@@ -442,7 +513,7 @@ test("an obligation is between the chart's reporting entity and a counterparty; 
 	expect(m.status(issued)).toBe("open");
 	expect(m.status(received)).toBe("overdue");
 	expect(m.outstanding(issued)).toBe(200_000);
-	expect(() => m.addObligation({ chart: personal(), creditor: { kind: "entity" }, debtor: { kind: "entity" }, due: "2027-01-01", amount: 1 })).toThrow("between the chart's reporting entity and a counterparty");
+	expect(() => m.addObligation({ chart: personal(), creditor: { kind: "entity" }, debtor: { kind: "entity" }, due: "2027-01-01", amount: 1 })).toThrow("A monetary obligation is between the reporting entity of its chart of accounts and a counterparty.");
 	expect(() => m.addObligation({ chart: personal(), creditor: { kind: "entity" }, debtor: { kind: "counterparty", id: client.id }, due: "2027-01-01", amount: 0 })).toThrow("more than zero");
 	m.changeObligation(issued.id, { void: true });
 	expect(m.status(m.obligation(issued.id)!)).toBe("void");
@@ -459,12 +530,12 @@ test("settlements apply cash postings partly and many-to-many, within what's lef
 	expect(m.status(m.obligation(issued.id)!)).toBe("partly");
 	expect(m.outstanding(m.obligation(issued.id)!)).toBe(50_000);
 	expect(m.capacity(receipt.id, 1)).toBe(30_000);
-	expect(() => m.settle({ obligation: second.id, entry: receipt.id, posting: 1, amount: 40_000 })).toThrow("Only 30000 minor units of that transaction are left");
+	expect(() => m.settle({ obligation: second.id, entry: receipt.id, posting: 1, amount: 40_000 })).toThrow("Only $300.00 of that journal entry is left to apply.");
 	m.settle({ obligation: second.id, entry: receipt.id, posting: 1, amount: 30_000 });
-	expect(() => m.settle({ obligation: issued.id, entry: receipt.id, posting: 2, amount: 1 })).toThrow("money in or out of one of your accounts");
+	expect(() => m.settle({ obligation: issued.id, entry: receipt.id, posting: 2, amount: 1 })).toThrow("A monetary obligation is settled by money in or out of one of your financial accounts.");
 	expect(() => m.settle({ obligation: received.id, entry: receipt.id, posting: 1, amount: 1 })).toThrow("settle it with money out");
 	const later = m.addTransaction({ account: a.id, amount: 60_000, date: "2026-12-12" });
-	expect(() => m.settle({ obligation: issued.id, entry: later.id, posting: 1, amount: 60_000 })).toThrow("Only 50000 minor units are outstanding");
+	expect(() => m.settle({ obligation: issued.id, entry: later.id, posting: 1, amount: 60_000 })).toThrow("Only $500.00 is outstanding: record more as an adjustment, or apply less.");
 	m.settle({ obligation: issued.id, entry: later.id, posting: 1, amount: 50_000 });
 	expect(m.status(m.obligation(issued.id)!)).toBe("paid");
 	m.settle({ obligation: received.id, entry: rent.id, posting: 1, amount: 140_000 });
@@ -473,7 +544,7 @@ test("settlements apply cash postings partly and many-to-many, within what's lef
 	expect(() => m.setAmount(receipt.id, 1, 100_000)).toThrow("It settles Harbor Clinic · INV-001");
 	m.deleteEntry(later.id);
 	expect(m.status(m.obligation(issued.id)!)).toBe("partly");
-	expect(() => m.changeObligation(issued.id, { amount: 100_000 })).toThrow("150000 minor units of it are settled");
+	expect(() => m.changeObligation(issued.id, { amount: 100_000 })).toThrow("$1,500.00 of it is settled: its amount can't be less.");
 });
 
 test("adjustments are signed changes to the claim; outstanding can't go below zero", () => {

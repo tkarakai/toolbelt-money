@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { about, aboutParams, ATTRIBUTIONS, changedIds, fingerprints, IDS_LIMIT } from "./attributions";
 import { ACCOUNTS, bindLists, COUNTERPARTIES, OBLIGATIONS, SETTINGS, surface, TRANSACTIONS, ui } from "./declared";
-import { N } from "./labels";
+import { L, N } from "./labels";
 import { addDays, CURRENCIES, dateWords, HORIZON_DAYS, isAccountKind, isCategoryType, localDate, money, Money, parseAmount, type Doc, type Obligation, type Party, type Portion } from "./model";
 import { scheduleOccurrences, type ArrangementDetail } from "./schedules";
 import { SAMPLE_ACCOUNTS, SAMPLE_ATTRIBUTIONS, SAMPLE_CHARTS, SAMPLE_COUNTERPARTIES, SAMPLE_OBLIGATIONS, SAMPLE_RECEIPTS, SAMPLE_SPLITS, SAMPLE_TRANSACTIONS, SAMPLE_TRANSFERS } from "./sample";
@@ -177,7 +177,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 
 	const entryOf = (rowId: unknown) => {
 		const e = m().entry(idOf(rowId));
-		if (!e || e.opening !== null) throw new InvalidInput(`That ${N.transaction} is no longer here.`);
+		if (!e || e.opening !== null) throw new InvalidInput(`That ${N.entry} is no longer here.`);
 		return e;
 	};
 	/** The entry a row shows, seen from the account its view filters (the Account filter), else its own perspective. */
@@ -187,7 +187,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 	};
 	const accountOf = (rowId: unknown) => {
 		const a = m().account(idOf(rowId));
-		if (!a) throw new InvalidInput("That account is no longer here.");
+		if (!a) throw new InvalidInput(`That ${N.account} is no longer here.`);
 		return a;
 	};
 	const counterpartyOf = (rowId: unknown) => {
@@ -219,23 +219,22 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 	}
 	const documentWords = (d: Doc) => `${d.title} (${m().shownPath(d)})`.slice(0, 200);
 
-	const digits = () => m().currency().digits;
-	/** An amount field's minor units; unsigned, it's money out unless `income`. */
+		/** An amount field's minor units; unsigned, it's money out unless `income`. */
 	function signedAmount(value: unknown, income: boolean): number {
 		if (!text(value).trim()) throw new InvalidInput("Give the amount.");
-		const { minor, sign } = guard(() => parseAmount(value, digits(), "The amount"));
+		const { minor, sign } = guard(() => parseAmount(value, m().currency(), "The amount"));
 		return (sign || (income ? 1 : -1)) * minor;
 	}
 	/** An opening balance or an adjustment: as written ("" is zero). */
 	function plainAmount(value: unknown, label: string): number {
 		if (!text(value).trim()) return 0;
-		const { minor, sign } = guard(() => parseAmount(value, digits(), label));
+		const { minor, sign } = guard(() => parseAmount(value, m().currency(), label));
 		return (sign || 1) * minor;
 	}
 	/** An amount that is always positive (a transfer's, an obligation's, a settlement's); "" is undefined. */
 	function positiveAmount(value: unknown, label = "The amount"): number | undefined {
 		if (!text(value).trim()) return undefined;
-		return guard(() => parseAmount(value, digits(), label)).minor;
+		return guard(() => parseAmount(value, m().currency(), label)).minor;
 	}
 	/** A Counterparty field's counterparty: one by that name, a new one (`create`), or none for "". */
 	function counterpartyFrom(value: unknown, create: boolean): number | null {
@@ -253,10 +252,10 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		const id = idOrNull(t);
 		if (id !== null && m().isCategory(m().ledger(id))) return id;
 		const named = m().categoryNamed(t, chart);
-		if (!named) throw new InvalidInput(`Money has no ${N.category} "${t}": choose one, or add it in Settings.`);
+		if (!named) throw new InvalidInput(`Money has no ${N.ledger} "${t}": choose one, or add it in Settings.`);
 		return named.id;
 	}
-	function accountFrom(value: unknown, label = "the account"): number {
+	function accountFrom(value: unknown, label = `the ${N.account}`): number {
 		const id = idOrNull(value);
 		if (id !== null && m().account(id)) return id;
 		const named = typeof value === "string" ? m().accountNamed(value) : undefined;
@@ -273,10 +272,10 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 	/** A split's ledger account: a category or an account's ledger, by id or label ("Account: Savings"). */
 	function splitLedgerFrom(value: unknown, chart: number): number {
 		const t = text(value).trim();
-		if (!t) throw new InvalidInput(`Choose a ${N.category} or an account.`);
+		if (!t) throw new InvalidInput(`Choose a ${N.ledger} or a ${N.account}.`);
 		const id = idOrNull(t);
 		if (id !== null && m().ledger(id)) return id;
-		const account = m().accountNamed(t.replace(/^account:\s*/i, ""));
+		const account = m().accountNamed(t.replace(/^(financial\s+)?account:\s*/i, ""));
 		if (account) return account.ledger;
 		return categoryFrom(t, chart)!;
 	}
@@ -443,7 +442,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			if (field === "name") set({ name: text(value) });
 			else if (field === "chart") set({ chart: String(chartFrom(value)), parent: "" });
 			else if (field === "type") {
-				if (!isCategoryType(value)) throw new InvalidInput(`A ${N.category} is income or expense.`);
+				if (!isCategoryType(value)) throw new InvalidInput(`A ${N.ledger} is income or expense.`);
 				set({ type: value });
 			} else if (field === "parent") set({ parent: String(categoryFrom(value, Number(d.chart)) ?? "") });
 			else return false;
@@ -543,7 +542,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			.cashPostings(e)
 			.filter((c) => c.account.chart === o.chart && sign(c.posting.amount) === want && m().capacity(e.id, c.posting.key) > 0)
 			.sort((a, b) => Number(b.posting.key === prefer) - Number(a.posting.key === prefer));
-		if (!cash.length) throw new InvalidInput(m().direction(o) === "receivable" ? `It is owed to you: settle it with money in to an account of ${m().chart(o.chart)?.name}.` : `You owe it: settle it with money out of an account of ${m().chart(o.chart)?.name}.`);
+		if (!cash.length) throw new InvalidInput(m().direction(o) === "receivable" ? `It is owed to you: settle it with money in to a ${N.account} of ${m().chart(o.chart)?.name}.` : `You owe it: settle it with money out of a ${N.account} of ${m().chart(o.chart)?.name}.`);
 		return cash[0].posting;
 	}
 
@@ -596,7 +595,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				splitTargets: () => {
 					const cats = mm.categories();
 					const labels = mm.ledgerLabels(cats);
-					return [...cats.map((l) => ({ id: String(l.id), label: labels.get(l.id)! })), ...mm.accounts().filter((a) => !a.archived).map((a) => ({ id: String(a.ledger), label: `Account: ${a.name}` }))];
+					return [...cats.map((l) => ({ id: String(l.id), label: labels.get(l.id)! })), ...mm.accounts().filter((a) => !a.archived).map((a) => ({ id: String(a.ledger), label: L.accountChoice(a.name) }))];
 				},
 				booked: () => {
 					const between = mm.charts().map((c) => mm.systemLedger(c.id, "between"));
@@ -702,7 +701,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 						if (d.dialog !== "transfer-new") throw new Error("unreachable");
 						const amount = positiveAmount(d.amount);
 						if (!amount) throw new InvalidInput("Give the amount.");
-						const e = m().addTransfer({ from: accountFrom(d.from, "the account it leaves"), to: accountFrom(d.to, "the account it goes to"), amount, date: d.date, notes: d.notes });
+						const e = m().addTransfer({ from: accountFrom(d.from, `the ${N.account} it leaves`), to: accountFrom(d.to, `the ${N.account} it goes to`), amount, date: d.date, notes: d.notes });
 						return { id: e.id, title: `${transactionTitle(names(), seenFrom(names(), e))} ${money(amount, c())}` };
 					});
 				case "clear":
@@ -735,7 +734,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				case "edit-split": {
 					const seen = seenOf(payload?.rowId, view);
 					const p = seen.entry.postings.find((x) => String(x.key) === text(payload?.item));
-					if (!p || p.key === seen.posting.key) throw new InvalidInput(`That ${N.split} is no longer here.`);
+					if (!p || p.key === seen.posting.key) throw new InvalidInput(`That ${N.posting} is no longer here.`);
 					const portions = m().portions(seen.entry.id, p.key);
 					return open1({ dialog: "split-edit", entry: seen.entry.id, from: seen.posting.key, key: p.key, ledger: String(p.ledger), amount: (-p.amount / 10 ** c().digits).toFixed(c().digits), memo: p.memo, subject: portions[0]?.subject ?? "", context: portions[0]?.context ?? "", portions: portions.length > 1 });
 				}
@@ -747,7 +746,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 						if (x.dialog !== "split-new" && x.dialog !== "split-edit") return;
 						const e = entryOf(x.entry);
 						const from = e.postings.find((p) => p.key === x.from);
-						if (!from) throw new InvalidInput("That account is no longer in it.");
+						if (!from) throw new InvalidInput(`That ${N.account} is no longer in it.`);
 						const chart = m().ledger(from.ledger)!.chart;
 						const ledger = splitLedgerFrom(x.ledger, chart);
 						// Seen from the account: unsigned is money out of it, booked as a debit to the split.
@@ -759,28 +758,28 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 						} else {
 							const before = e.postings.find((p) => p.key === x.key);
 							const changed = m().changeSplit(e.id, x.from, x.key!, { ledger, amount, memo: x.memo });
-							if (before && changed && changed.before !== changed.after) ctx.recorded({ row: String(e.id), field: N.Split, from: `${m().ledgerLabel(before.ledger)} ${money(-before.amount, c())}`, to: `${m().ledgerLabel(ledger)} ${money(-amount, c())}` });
+							if (before && changed && changed.before !== changed.after) ctx.recorded({ row: String(e.id), field: N.Posting, from: `${m().ledgerLabel(before.ledger)} ${money(-before.amount, c())}`, to: `${m().ledgerLabel(ledger)} ${money(-amount, c())}` });
 						}
 						if (!x.portions && isCategoryType(m().ledger(ledger)?.type)) {
 							const kept = m().portions(e.id, splitKey!);
 							if (kept.length === 1 && ((kept[0].subject ?? "") !== x.subject || (kept[0].context ?? "") !== x.context)) m().setPortion(e.id, splitKey!, 0, { ...portionOf(x, true) });
 						}
-						if (x.dialog === "split-new") ctx.recorded({ row: String(e.id), field: N.Split, from: "—", to: `${m().ledgerLabel(ledger)} ${money(-amount, c())}` });
+						if (x.dialog === "split-new") ctx.recorded({ row: String(e.id), field: N.Posting, from: "—", to: `${m().ledgerLabel(ledger)} ${money(-amount, c())}` });
 					});
 				}
 				case "remove-split": {
 					const seen = seenOf(payload?.rowId, view);
 					const p = seen.entry.postings.find((x) => String(x.key) === text(payload?.item));
-					if (!p) throw new InvalidInput(`That ${N.split} is no longer here.`);
+					if (!p) throw new InvalidInput(`That ${N.posting} is no longer here.`);
 					guard(() => m().removeSplit(seen.entry.id, seen.posting.key, p.key));
-					ctx.recorded({ row: String(seen.entry.id), field: N.Split, from: `${m().ledgerLabel(p.ledger)} ${money(-p.amount, c())}`, to: "—" });
+					ctx.recorded({ row: String(seen.entry.id), field: N.Posting, from: `${m().ledgerLabel(p.ledger)} ${money(-p.amount, c())}`, to: "—" });
 					ctx.invalidate();
 					return;
 				}
 				case "split-attribution": {
 					const seen = seenOf(payload?.rowId, view);
 					const p = seen.entry.postings.find((x) => x.key !== seen.posting.key && isCategoryType(m().ledger(x.ledger)?.type));
-					if (!p) throw new InvalidInput(`It has no ${N.category} to attribute.`);
+					if (!p) throw new InvalidInput(`It has no ${N.ledger} to attribute.`);
 					return open1({ dialog: "portion-split", entry: seen.entry.id, posting: p.key, index: 0, amount: "", subject: "", context: "", classified: false });
 				}
 				case "edit-portion":
@@ -816,7 +815,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					const e = entryOf(payload?.rowId);
 					const [pk, pi] = text(payload?.item).split(":").map(Number);
 					guard(() => m().removePortion(e.id, pk, pi));
-					ctx.recorded({ row: String(e.id), field: N.Attribution, from: `${m().portions(e.id, pk).length + 1} portions`, to: `${m().portions(e.id, pk).length}` });
+					ctx.recorded({ row: String(e.id), field: N.Attribution, from: `${m().portions(e.id, pk).length + 1} ${N.portions}`, to: `${m().portions(e.id, pk).length}` });
 					ctx.invalidate();
 					return;
 				}
@@ -860,11 +859,11 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					return inDialog(k, ctx, (x) => {
 						if (x.dialog !== "settle-obligation") return;
 						const [entry, posting] = x.posting.split(":").map(Number);
-						if (!entry || !posting) throw new InvalidInput(`Choose the ${N.transaction} that paid it.`);
+						if (!entry || !posting) throw new InvalidInput(`Choose the ${N.entry} that paid it.`);
 						const o = obligationOf(x.obligation);
 						const amount = positiveAmount(x.amount) ?? Math.min(m().outstanding(o), m().capacity(entry, posting));
 						m().settle({ obligation: o.id, entry, posting, amount });
-						ctx.recorded({ row: String(o.id), field: N.Settlements, from: "—", to: `${dateWords(m().entry(entry)!.date)} ${money(amount, c())}` });
+						ctx.recorded({ row: String(o.id), field: N.Settlements, from: "—", to: `${dateWords(m().entry(entry)!.date, c())} ${money(amount, c())}` });
 						attributeSettled(ctx, entry, o);
 						ctx.toast(`Settled ${money(amount, c())} of ${m().obligationTitle(o)}`, "success");
 					});
@@ -893,7 +892,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					return save(k, instance, null, ctx, (d) => {
 						if (d.dialog !== "document-new") throw new Error("unreachable");
 						const doc = m().addDocument({ ...(d.entry !== undefined ? { entry: d.entry } : { obligation: d.obligation }), path: d.path, title: d.title, notes: d.notes });
-						return { id: doc.id, title: doc.title, records: [{ row: String(d.entry ?? d.obligation), field: d.entry !== undefined ? "Receipt" : "Document", to: documentWords(doc) }] };
+						return { id: doc.id, title: doc.title, records: [{ row: String(d.entry ?? d.obligation), field: "Document", to: documentWords(doc) }] };
 					});
 				case "save-document-edit": {
 					if (drafts.get(k)?.dialog !== "document-edit") return false;
@@ -906,14 +905,14 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 						const path = x.path.trim() === m().shownPath(d) ? {} : { path: x.path };
 						const changed = m().changeDocument(d.id, { ...path, title: x.title, notes: x.notes })!;
 						if (changed.before === changed.after) unchanged = true;
-						else ctx.recorded({ row: String(x.entry ?? x.obligation), field: x.entry !== undefined ? "Receipt" : "Document", from: documentWords(changed.before), to: documentWords(changed.after) });
+						else ctx.recorded({ row: String(x.entry ?? x.obligation), field: "Document", from: documentWords(changed.before), to: documentWords(changed.after) });
 					});
 					return unchanged ? { unchanged: true } : done;
 				}
 				case "remove-document": {
 					const d = documentOf(s, payload?.rowId, payload?.item);
 					m().deleteDocument(d.id);
-					ctx.recorded({ row: text(payload?.rowId), field: d.entry !== null ? "Receipt" : "Document", from: documentWords(d), to: "—" });
+					ctx.recorded({ row: text(payload?.rowId), field: "Document", from: documentWords(d), to: "—" });
 					ctx.toast(`Removed the link to ${d.title}`);
 					ctx.invalidate();
 					return;
@@ -1101,7 +1100,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 						const fields: [string, string, string][] = [
 							["Name", before.name, changed.after.name],
 							["Type", before.type, changed.after.type],
-							["Group", group(before.parent), group(changed.after.parent)],
+							[L.group, group(before.parent), group(changed.after.parent)],
 						];
 						for (const [field, from, to] of fields) if (from !== to) ctx.recorded({ row: String(d.id), field, from, to });
 					});
@@ -1110,7 +1109,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					const l = ledgerOf(payload?.rowId);
 					const gone = guard(() => m().deleteLedger(l.id, null));
 					ctx.recorded({ row: String(l.id), kind: "remove" });
-					for (const u of gone?.ungrouped ?? []) ctx.recorded({ row: String(u.id), field: "Group", from: l.name, to: "—" });
+					for (const u of gone?.ungrouped ?? []) ctx.recorded({ row: String(u.id), field: L.group, from: l.name, to: "—" });
 					ctx.toast(`Deleted ${l.name}`);
 					ctx.invalidate();
 					return;
@@ -1122,9 +1121,9 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					return inDialog(k, ctx, (x) => {
 						if (x.dialog !== "ledger-delete") return;
 						const gone = m().deleteLedger(x.id, x.to ? Number(x.to) : null);
-						if (!gone) throw new InvalidInput(`That ${N.category} is no longer here.`);
+						if (!gone) throw new InvalidInput(`That ${N.ledger} is no longer here.`);
 						ctx.recorded({ row: String(x.id), kind: "remove" });
-						for (const u of gone.ungrouped) ctx.recorded({ row: String(u.id), field: "Group", from: gone.ledger.name, to: "—" });
+						for (const u of gone.ungrouped) ctx.recorded({ row: String(u.id), field: L.group, from: gone.ledger.name, to: "—" });
 						ctx.toast(`Deleted ${gone.ledger.name}`);
 					});
 				case "move-up":
@@ -1203,7 +1202,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			if (field === "cleared") return done(guard(() => m().setCleared(e.id, seen.posting.key, value === true)));
 			if (field === "date" || field === "notes") return done(guard(() => m().changeEntry(e.id, { [field]: text(value) })));
 			if (field === "subject" || field === "context" || field === "classified") {
-				if (!cat || shape !== "simple") throw new InvalidInput(`It has ${N.splits}: attribute each in its drawer's ${N.Attribution}.`);
+				if (!cat || shape !== "simple") throw new InvalidInput(`It has ${N.postings}: attribute each in its drawer's ${N.Attribution}.`);
 				const [portion] = m().portions(e.id, cat.key);
 				let patch: Partial<Portion>;
 				if (field === "classified") patch = { unclassified: value !== true, ...(value !== true && { subject: null, subjectName: "", context: null, contextName: "" }) };

@@ -7,7 +7,7 @@
 // debit positive. Checks throw `Invalid` with words for the person.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { checkDate, checkNotes, currencyOf, DEFAULT_CURRENCY, dateWords, defaultCurrency, listWords, localDate, MAX_AMOUNT, tidyName, type Currency } from "./amounts";
+import { checkDate, checkNotes, currencyOf, DEFAULT_CURRENCY, dateWords, defaultCurrency, listWords, localDate, MAX_AMOUNT, money, tidyName, type Currency } from "./amounts";
 import { ACCOUNT_KIND_LABELS, L, LEDGER_TYPE_LABELS, N, SYSTEM_LEDGER_NAMES } from "./labels";
 import type { Occurrence } from "./schedules";
 import { Invalid, type Current, type Store } from "./store";
@@ -260,11 +260,17 @@ export class Money {
 		return localDate(this.now());
 	}
 
+	private localeSeen?: { locale: string | undefined };
+	/** The Mac's locale, asked once: for a new Money's currency, and for a typed currency currency.ts has no locale for. */
+	private macLocale(): string | undefined {
+		return (this.localeSeen ??= { locale: this.locale() }).locale;
+	}
+
 	/** The currency and the person's chart with its default ledger accounts, once (`meta.seeded`). */
 	seed() {
 		if (this.store.meta("seeded")) return;
 		this.store.transaction(() => {
-			if (!this.store.meta("currency")) this.store.setMeta("currency", defaultCurrency(this.locale()));
+			if (!this.store.meta("currency")) this.store.setMeta("currency", defaultCurrency(this.macLocale()));
 			this.makeChart({ name: PERSONAL_CHART.name, entity: null, entityName: PERSONAL_CHART.entityName }, DEFAULT_CATEGORIES);
 			this.store.setMeta("seeded", "1");
 		});
@@ -274,12 +280,12 @@ export class Money {
 
 	currency(): Currency {
 		this.seed();
-		return currencyOf(this.store.meta("currency") ?? DEFAULT_CURRENCY) ?? currencyOf(DEFAULT_CURRENCY)!;
+		return currencyOf(this.store.meta("currency") ?? DEFAULT_CURRENCY, this.macLocale()) ?? currencyOf(DEFAULT_CURRENCY)!;
 	}
 
 	/** Sets the home currency; once amounts are kept, only one with as many decimals (they would change meaning). */
 	setCurrency(code: string): { before: Currency; after: Currency } {
-		const after = currencyOf(code);
+		const after = currencyOf(code, this.macLocale());
 		if (!after) throw new Invalid(`"${code}" isn't a currency code: give three letters, like USD or EUR.`);
 		const before = this.currency();
 		if (after.code === before.code) return { before, after: before };
@@ -310,7 +316,7 @@ export class Money {
 	private checkChart(id: number | null, f: Partial<ChartState>): Partial<ChartState> {
 		const out = { ...f };
 		if (out.name !== undefined) {
-			out.name = tidyName(out.name, `A ${N.chart}'s name`);
+			out.name = tidyName(out.name, `The name of a ${N.chart}`);
 			const clash = this.store.all<ChartState>(CHART).find((c) => c.id !== id && c.name.toLowerCase() === out.name!.toLowerCase());
 			if (clash) throw new Invalid(`There's a ${N.chart} named ${clash.name} already.`);
 		}
@@ -361,7 +367,7 @@ export class Money {
 		if (!chart) return undefined;
 		if (this.charts().length === 1) throw new Invalid(`It is the only ${N.chart}: Money needs one.`);
 		const u = this.chartUses(id);
-		const what = [u.accounts && `${u.accounts} ${u.accounts === 1 ? N.account : N.accounts}`, u.entries && `${u.entries} ${u.entries === 1 ? N.transaction : N.transactions}`, u.obligations && `${u.obligations} ${u.obligations === 1 ? N.obligation : N.obligations}`].filter(Boolean) as string[];
+		const what = [u.accounts && `${u.accounts} ${u.accounts === 1 ? N.account : N.accounts}`, u.entries && `${u.entries} ${u.entries === 1 ? N.entry : N.entries}`, u.obligations && `${u.obligations} ${u.obligations === 1 ? N.obligation : N.obligations}`].filter(Boolean) as string[];
 		if (what.length) throw new Invalid(`It has ${listWords(what)}: delete them first.`);
 		return this.store.transaction(() => {
 			const ledgers = new Set(this.ledgers(id).map((l) => l.id));
@@ -489,32 +495,32 @@ export class Money {
 		const out = { ...f };
 		const next = { ...current, ...out } as LedgerState;
 		if (out.chart !== undefined && !this.chart(out.chart)) throw new Invalid(`That ${N.chart} is no longer here.`);
-		if (out.name !== undefined) out.name = next.name = tidyName(out.name, `A ${N.category}'s name`);
+		if (out.name !== undefined) out.name = next.name = tidyName(out.name, `A ${N.ledger}'s name`);
 		if (out.type !== undefined && !isLedgerType(out.type)) throw new Invalid(`A ${N.ledger} is income, expense, asset, liability or equity.`);
 		if (out.parent !== undefined && out.parent !== null) {
 			const parent = this.ledger(out.parent);
-			if (!parent || parent.chart !== next.chart) throw new Invalid("That group is no longer here.");
-			if (parent.id === id) throw new Invalid(`A ${N.category} can't be in its own group.`);
-			if (parent.parent !== null) throw new Invalid(`${parent.name} is in a group itself: groups are one level deep.`);
+			if (!parent || parent.chart !== next.chart) throw new Invalid("That parent account is no longer here.");
+			if (parent.id === id) throw new Invalid(`A ${N.ledger} can't be under itself.`);
+			if (parent.parent !== null) throw new Invalid(`${parent.name} is under a parent account itself: ${N.ledgers} are one level deep.`);
 			if (parent.system !== null || this.accountOfLedger(parent.id)) throw new Invalid(`${parent.name} can't hold others.`);
-			if (id !== null && this.childrenOf(id).length) throw new Invalid(`It is a group with ${N.categories} in it: it can't go in another group.`);
+			if (id !== null && this.childrenOf(id).length) throw new Invalid(`It is a parent account with ${N.ledgers} under it: it can't go under another.`);
 			if (out.type === undefined) out.type = next.type = parent.type;
-			else if (parent.type !== next.type) throw new Invalid(`${parent.name} is ${parent.type === "income" ? "an income" : `an ${parent.type}`} group.`);
+			else if (parent.type !== next.type) throw new Invalid(`${parent.name} is ${parent.type === "income" ? "an income" : `an ${parent.type}`} ${N.ledger}.`);
 		}
 		if (next.parent !== null && next.parent !== undefined && out.type !== undefined && out.parent === undefined) {
 			const parent = this.ledger(next.parent);
-			if (parent && parent.type !== out.type) throw new Invalid(`It is in ${parent.name}, ${parent.type === "income" ? "an income" : `an ${parent.type}`} group: change the group's type, or take it out of the group.`);
+			if (parent && parent.type !== out.type) throw new Invalid(`It is in ${parent.name}, ${parent.type === "income" ? "an income" : `an ${parent.type}`} ${N.ledger}: change its type, or move this one out from under it.`);
 		}
 		const siblings = this.store.all<LedgerState>(LEDGER).filter((l) => l.id !== id && l.chart === next.chart && l.parent === (next.parent ?? null));
 		const clash = next.name !== undefined && siblings.find((l) => l.name.toLowerCase() === next.name.toLowerCase());
-		if (clash) throw new Invalid(`There's a ${this.isCategory(clash) ? N.category : N.ledger} named ${clash.name}${next.parent ? " in that group" : ""} already.`);
+		if (clash) throw new Invalid(`There's a ${N.ledger} named ${clash.name}${next.parent ? ` under ${this.ledger(next.parent)?.name ?? "it"}` : ""} already.`);
 		return out;
 	}
 
 	/** Adds a category (income or expense ledger account) to a chart. */
 	addLedger(f: Pick<LedgerState, "chart" | "name"> & Partial<LedgerState>): Ledger {
 		const fields = this.checkLedger(null, { type: "expense", parent: null, ...f, system: null });
-		if (!isCategoryType(fields.type)) throw new Invalid(`A new ${N.category} is income or expense; asset and liability ${N.ledger}s come with financial accounts.`);
+		if (!isCategoryType(fields.type)) throw new Invalid(`A new ${N.ledger} is income or expense; asset and liability ${N.ledgers} come with ${N.accounts}.`);
 		const order = Math.max(0, ...this.store.all<LedgerState>(LEDGER).map((l) => l.order)) + 1;
 		return this.store.add<LedgerState>(LEDGER, { ...(fields as LedgerState), order }, this.now());
 	}
@@ -525,7 +531,7 @@ export class Money {
 		if (!current) return undefined;
 		if ((current.system !== null || this.accountOfLedger(id)) && (patch.type !== undefined && patch.type !== current.type || patch.parent !== undefined && patch.parent !== current.parent))
 			throw new Invalid(`${current.name} can be renamed, not moved or retyped.`);
-		if (patch.type !== undefined && patch.type !== current.type && !(isCategoryType(patch.type) && isCategoryType(current.type))) throw new Invalid(`A ${N.category} is income or expense.`);
+		if (patch.type !== undefined && patch.type !== current.type && !(isCategoryType(patch.type) && isCategoryType(current.type))) throw new Invalid(`A ${N.ledger} is income or expense.`);
 		const f = this.checkLedger(id, patch, current);
 		return this.store.transaction(() => {
 			const changed = this.store.change<LedgerState>(LEDGER, id, f, this.now());
@@ -549,8 +555,8 @@ export class Money {
 		if (!ledger) return undefined;
 		if (!this.isCategory(ledger)) throw new Invalid(`${ledger.name} can't be deleted.`);
 		const target = moveTo === null ? undefined : this.ledger(moveTo);
-		if (moveTo !== null && (moveTo === id || !target || !this.isCategory(target) || target.chart !== ledger.chart)) throw new Invalid(`Choose another ${N.category} of the same ${N.chart}: this one is going.`);
-		if (target && target.parent === id) throw new Invalid(`${target.name} is in this group: choose a ${N.category} outside it, or none.`);
+		if (moveTo !== null && (moveTo === id || !target || !this.isCategory(target) || target.chart !== ledger.chart)) throw new Invalid(`Choose another ${N.ledger} of the same ${N.chart}: this one is going.`);
+		if (target && target.parent === id) throw new Invalid(`${target.name} is under this one: choose a ${N.ledger} outside it, or none.`);
 		const uses = this.ledgerUses(id);
 		return this.store.transaction(() => {
 			const entries = uses.entries.map((e) => {
@@ -566,7 +572,7 @@ export class Money {
 
 	moveLedger(id: number, up: boolean): { from: number; to: number } | undefined {
 		const l = this.ledger(id);
-		if (!l) throw new Invalid(`That ${N.category} is no longer here.`);
+		if (!l) throw new Invalid(`That ${N.ledger} is no longer here.`);
 		return this.reorder(this.siblings(l), id, up, LEDGER);
 	}
 
@@ -613,22 +619,22 @@ export class Money {
 	private checkAccountName(id: number | null, name: string): string {
 		const n = tidyName(name, "An account's name");
 		const clash = this.accounts().find((a) => a.id !== id && a.name.toLowerCase() === n.toLowerCase());
-		if (clash) throw new Invalid(`There's an account named ${clash.name} already.`);
+		if (clash) throw new Invalid(`There's a ${N.account} named ${clash.name} already.`);
 		return n;
 	}
 
 	private checkOpened(id: number | null, opened: string): string {
 		const date = checkDate(opened, "Opened");
-		if (date > this.today()) throw new Invalid("An account's opening date can't be after today.");
+		if (date > this.today()) throw new Invalid(`A ${N.account}'s opening date can't be after today.`);
 		const first = id === null ? undefined : this.entriesOf(id).at(-1);
-		if (first && first.date < date) throw new Invalid(`It has ${N.transactions} from ${dateWords(first.date)}: its opening date can't be after that.`);
+		if (first && first.date < date) throw new Invalid(`It has ${N.entries} from ${dateWords(first.date, this.currency())}: its opening date can't be after that.`);
 		return date;
 	}
 
 	/** Adds a financial account: its ledger account in the chart, the account, and its opening entry. */
 	addAccount(f: { name: string; kind?: AccountKind; chart?: number; opening?: number; opened?: string; notes?: string; arrangement?: string | null; arrangementName?: string }): Account {
 		const kind = f.kind ?? "checking";
-		if (!isAccountKind(kind)) throw new Invalid(`An account is ${listWords(ACCOUNT_KINDS.map((k) => kindLabel(k.value).toLowerCase()), "or")}.`);
+		if (!isAccountKind(kind)) throw new Invalid(`A ${N.account} is ${listWords(ACCOUNT_KINDS.map((k) => kindLabel(k.value).toLowerCase()), "or")}.`);
 		const chart = f.chart ?? this.charts()[0].id;
 		if (!this.chart(chart)) throw new Invalid(`That ${N.chart} is no longer here.`);
 		const name = this.checkAccountName(null, f.name);
@@ -683,7 +689,7 @@ export class Money {
 		if (!before) return undefined;
 		const f: Partial<AccountState> = {};
 		if (patch.kind !== undefined) {
-			if (!isAccountKind(patch.kind)) throw new Invalid(`An account is ${listWords(ACCOUNT_KINDS.map((k) => kindLabel(k.value).toLowerCase()), "or")}.`);
+			if (!isAccountKind(patch.kind)) throw new Invalid(`A ${N.account} is ${listWords(ACCOUNT_KINDS.map((k) => kindLabel(k.value).toLowerCase()), "or")}.`);
 			f.kind = patch.kind;
 		}
 		if (patch.opened !== undefined) f.opened = this.checkOpened(id, patch.opened);
@@ -696,7 +702,7 @@ export class Money {
 		const openingBefore = this.opening(id);
 		if (patch.chart !== undefined && patch.chart !== before.chart) {
 			if (!this.chart(patch.chart)) throw new Invalid(`That ${N.chart} is no longer here.`);
-			if (this.entriesOf(id).length) throw new Invalid(`It has ${N.transactions} in ${this.chart(before.chart)?.name}: it stays in that ${N.chart}.`);
+			if (this.entriesOf(id).length) throw new Invalid(`It has ${N.entries} in ${this.chart(before.chart)?.name}: it stays in that ${N.chart}.`);
 		}
 		return this.store.transaction(() => {
 			const ledgerPatch: Partial<LedgerState> = {};
@@ -721,7 +727,7 @@ export class Money {
 		const a = this.account(id);
 		if (!a) return undefined;
 		const n = this.entriesOf(id).length;
-		if (n) throw new Invalid(`It has ${n === 1 ? `a ${N.transaction}` : `${n} ${N.transactions}`}: archive it instead, or delete ${n === 1 ? "it" : "them"} first.`);
+		if (n) throw new Invalid(`It has ${n === 1 ? `a ${N.entry}` : `${n} ${N.entries}`}: archive it instead, or delete ${n === 1 ? "it" : "them"} first.`);
 		return this.store.transaction(() => {
 			const opening = this.openingEntry(id);
 			if (opening) this.store.delete(ENTRY, opening.id);
@@ -788,7 +794,7 @@ export class Money {
 			const clash = this.counterparties().find((c) => c.id !== id && c.name.toLowerCase() === out.name!.toLowerCase());
 			if (clash) throw new Invalid(`There's a ${N.counterparty} named ${clash.name} already.`);
 		}
-		if (out.ledger !== undefined && out.ledger !== null && !this.isCategory(this.ledger(out.ledger))) throw new Invalid(`That ${N.category} is no longer here.`);
+		if (out.ledger !== undefined && out.ledger !== null && !this.isCategory(this.ledger(out.ledger))) throw new Invalid(`That ${N.ledger} is no longer here.`);
 		if (out.subject !== undefined) checkWorldId(out.subject, "That");
 		if (out.subjectName !== undefined) out.subjectName = out.subjectName.slice(0, 200);
 		if (out.notes !== undefined) checkNotes(out.notes);
@@ -811,7 +817,7 @@ export class Money {
 	/** Deletes a counterparty; its entries keep everything but it. One that is party to obligations stays. */
 	deleteCounterparty(id: number): { counterparty: Counterparty; entries: Entry[] } | undefined {
 		const n = this.obligationsWith(id).length;
-		if (n) throw new Invalid(`It is a party to ${n === 1 ? `an ${N.obligation}` : `${n} ${N.obligations}`}: delete ${n === 1 ? "it" : "them"} first.`);
+		if (n) throw new Invalid(`It is a party to ${n === 1 ? `a ${N.obligation}` : `${n} ${N.obligations}`}: delete ${n === 1 ? "it" : "them"} first.`);
 		return this.store.transaction(() => {
 			const counterparty = this.store.delete<CounterpartyState>(COUNTERPARTY, id);
 			if (!counterparty) return undefined;
@@ -891,10 +897,10 @@ export class Money {
 	/** Checks an entry as it would be; `before` lets postings stay on an account archived since. */
 	private checkEntry(e: EntryState, before?: Entry) {
 		e.date = checkDate(e.date, "Date");
-		if (e.date > this.today()) throw new Invalid(`A ${N.transaction} is money that moved: its date can't be after today.`);
+		if (e.date > this.today()) throw new Invalid(`A ${N.entry} is money that moved: its date can't be after today.`);
 		if (e.counterparty !== null && !this.counterparty(e.counterparty)) throw new Invalid(`That ${N.counterparty} is no longer here.`);
 		checkNotes(e.notes);
-		if (e.postings.length < 2) throw new Invalid(`A ${N.transaction} has at least two postings.`);
+		if (e.postings.length < 2) throw new Invalid(`A ${N.entry} has at least two postings.`);
 		const keys = new Set<number>();
 		const sums = new Map<number, number>();
 		const byLedger = this.accountsByLedger();
@@ -911,11 +917,11 @@ export class Money {
 			if (account) {
 				const kept = before?.postings.some((q) => q.ledger === p.ledger);
 				if (account.archived && !kept) throw new Invalid(`${account.name} is archived: unarchive it first.`);
-				if (e.date < account.opened && e.opening === null) throw new Invalid(`${account.name} opened on ${dateWords(account.opened)}: a ${N.transaction} can't be before that.`);
+				if (e.date < account.opened && e.opening === null) throw new Invalid(`${account.name} opened on ${dateWords(account.opened, this.currency())}: a ${N.entry} can't be before that.`);
 			}
 		}
-		for (const [chart, sum] of sums) if (sum !== 0) throw new Invalid(`Its postings in ${this.chart(chart)?.name ?? `a ${N.chart}`} don't balance: they are off by ${Math.abs(sum)} minor units.`);
-		if (e.opening === null && !e.postings.some((p) => byLedger.has(p.ledger))) throw new Invalid(`A ${N.transaction} moves money in or out of one of your accounts.`);
+		for (const [chart, sum] of sums) if (sum !== 0) throw new Invalid(`Its postings in ${this.chart(chart)?.name ?? `a ${N.chart}`} don't balance: they are off by ${money(Math.abs(sum), this.currency())}.`);
+		if (e.opening === null && !e.postings.some((p) => byLedger.has(p.ledger))) throw new Invalid(`A ${N.entry} moves money in or out of one of your ${N.accounts}.`);
 	}
 
 	/** Adds an entry from its postings (keys are given in order). */
@@ -940,7 +946,7 @@ export class Money {
 	changeEntry(id: number, patch: Partial<Pick<EntryState, "date" | "counterparty" | "notes" | "postings" | "next">>): { before: Entry; after: Entry } | undefined {
 		const before = this.entry(id);
 		if (!before) return undefined;
-		if (before.opening !== null && (patch.postings !== undefined || patch.counterparty !== undefined)) throw new Invalid("An opening balance is changed on its account.");
+		if (before.opening !== null && (patch.postings !== undefined || patch.counterparty !== undefined)) throw new Invalid(`An opening balance is changed on its ${N.account}.`);
 		const next: EntryState = { ...stateOf(before), ...patch };
 		this.checkEntry(next, before);
 		const byLedger = this.accountsByLedger();
@@ -949,7 +955,7 @@ export class Money {
 			const o = this.obligation(s.obligation);
 			const settled = this.settlementsOfEntry(id).filter((x) => x.posting === s.posting).reduce((t, x) => t + x.amount, 0);
 			const okay = p && o && byLedger.get(p.ledger)?.chart === o.chart && sign(p.amount) === (this.direction(o) === "receivable" ? 1 : -1) && Math.abs(p.amount) >= settled;
-			if (!okay) throw new Invalid(`It settles ${o ? this.obligationTitle(o) : `an ${N.obligation}`}: remove that ${N.settlement} first, or keep its amount at least ${settled} minor units.`);
+			if (!okay) throw new Invalid(`It settles ${o ? this.obligationTitle(o) : `a ${N.obligation}`}: remove that ${N.settlement} first, or keep its amount at least ${money(settled, this.currency())}.`);
 		}
 		return this.store.transaction(() => {
 			const changed = this.store.change<EntryState>(ENTRY, id, next, this.now(), next.date !== before.date ? next.date : null)!;
@@ -962,7 +968,7 @@ export class Money {
 	deleteEntry(id: number): Entry | undefined {
 		const e = this.entry(id);
 		if (!e) return undefined;
-		if (e.opening !== null) throw new Invalid("An opening balance is changed on its account.");
+		if (e.opening !== null) throw new Invalid(`An opening balance is changed on its ${N.account}.`);
 		return this.store.transaction(() => {
 			for (const a of this.attributionsOf(id)) this.store.delete(ATTRIBUTION, a.id);
 			for (const s of this.settlementsOfEntry(id)) this.store.delete(SETTLEMENT, s.id);
@@ -981,7 +987,7 @@ export class Money {
 	 */
 	addTransaction(f: { account: number; amount: number; date?: string; counterparty?: number | null; category?: number | null; cleared?: boolean; notes?: string; attribution?: Omit<Portion, "amount"> }): Entry {
 		const a = this.account(f.account);
-		if (!a) throw new Invalid("That account is no longer here.");
+		if (!a) throw new Invalid(`That ${N.account} is no longer here.`);
 		const counter = this.counterLedger(a.chart, f.category ?? null, -f.amount);
 		return this.store.transaction(() => {
 			const e = this.addEntry({ date: f.date, counterparty: f.counterparty, notes: f.notes, postings: [{ ledger: a.ledger, amount: f.amount, cleared: f.cleared }, { ledger: counter, amount: -f.amount }] });
@@ -994,8 +1000,8 @@ export class Money {
 	private counterLedger(chart: number, category: number | null, amount: number): number {
 		if (category === null) return this.uncategorized(chart, amount).id;
 		const l = this.ledger(category);
-		if (!l || !this.isCategory(l)) throw new Invalid(`That ${N.category} is no longer here.`);
-		if (l.chart !== chart) throw new Invalid(`${l.name} is in ${this.chart(l.chart)?.name}: choose a ${N.category} of ${this.chart(chart)?.name}.`);
+		if (!l || !this.isCategory(l)) throw new Invalid(`That ${N.ledger} is no longer here.`);
+		if (l.chart !== chart) throw new Invalid(`${l.name} is in ${this.chart(l.chart)?.name}: choose a ${N.ledger} of ${this.chart(chart)?.name}.`);
 		return l.id;
 	}
 
@@ -1005,10 +1011,10 @@ export class Money {
 	 * `toBooked`; each chart's Between charts unless given): from −x, its counter +x; to +x, its counter −x.
 	 */
 	addTransfer(f: { from: number; to: number; amount: number; date?: string; notes?: string; cleared?: boolean; counterparty?: number | null; fromBooked?: number; toBooked?: number }): Entry {
-		if (f.from === f.to) throw new Invalid("A transfer moves money between two accounts: choose another one.");
+		if (f.from === f.to) throw new Invalid(`A transfer moves money between two ${N.accounts}: choose another one.`);
 		const from = this.account(f.from);
 		const to = this.account(f.to);
-		if (!from || !to) throw new Invalid("Choose the accounts it moves between.");
+		if (!from || !to) throw new Invalid(`Choose the ${N.accounts} it moves between.`);
 		const amount = Math.abs(f.amount);
 		if (!amount) throw new Invalid("Give the amount: it can't be zero.");
 		const postings = [
@@ -1036,7 +1042,7 @@ export class Money {
 
 	private entryOf(id: number): Entry {
 		const e = this.entry(id);
-		if (!e || e.opening !== null) throw new Invalid(`That ${N.transaction} is no longer here.`);
+		if (!e || e.opening !== null) throw new Invalid(`That ${N.entry} is no longer here.`);
 		return e;
 	}
 
@@ -1081,7 +1087,7 @@ export class Money {
 	/** Sets a simple transaction's category (null: uncategorized by its sign). */
 	setCategory(id: number, category: number | null) {
 		const e = this.entryOf(id);
-		if (this.shape(e) !== "simple") throw new Invalid(`It has ${N.splits}: change the ${N.category} of each.`);
+		if (this.shape(e) !== "simple") throw new Invalid(`It has several ${N.postings}: change the ${N.ledger} of each.`);
 		const other = e.postings.find((p) => !this.accountOfLedger(p.ledger))!;
 		const chart = this.ledger(other.ledger)!.chart;
 		const ledger = this.counterLedger(chart, category, other.amount);
@@ -1093,10 +1099,10 @@ export class Money {
 		const e = this.entryOf(id);
 		const p = this.postingOf(e, key);
 		const a = this.account(account);
-		if (!a) throw new Invalid("That account is no longer here.");
+		if (!a) throw new Invalid(`That ${N.account} is no longer here.`);
 		const chart = this.ledger(p.ledger)!.chart;
-		if (a.chart !== chart) throw new Invalid(`${a.name} is in ${this.chart(a.chart)?.name}: a ${N.transaction} moves to an account of the same ${N.chart}.`);
-		if (e.postings.some((x) => x.key !== key && x.ledger === a.ledger)) throw new Invalid("A transfer moves money between two accounts: choose another one.");
+		if (a.chart !== chart) throw new Invalid(`${a.name} is in ${this.chart(a.chart)?.name}: a ${N.entry} moves to a ${N.account} of the same ${N.chart}.`);
+		if (e.postings.some((x) => x.key !== key && x.ledger === a.ledger)) throw new Invalid(`A transfer moves money between two ${N.accounts}: choose another one.`);
 		return this.changeEntry(id, { postings: e.postings.map((x) => (x.key === key ? { ...x, ledger: a.ledger } : x)) });
 	}
 
@@ -1119,8 +1125,8 @@ export class Money {
 		const into = cash.find((c) => c.posting.amount > 0)!;
 		const from = patch.from === undefined ? out.account : this.account(patch.from);
 		const to = patch.to === undefined ? into.account : this.account(patch.to);
-		if (!from || !to) throw new Invalid("Choose the accounts it moves between.");
-		if (from.id === to.id) throw new Invalid("A transfer moves money between two accounts: choose another one.");
+		if (!from || !to) throw new Invalid(`Choose the ${N.accounts} it moves between.`);
+		if (from.id === to.id) throw new Invalid(`A transfer moves money between two ${N.accounts}: choose another one.`);
 		const amount = patch.amount === undefined ? into.posting.amount : Math.abs(checkMinor(patch.amount));
 		if (!amount) throw new Invalid("Give the amount: it can't be zero.");
 		const counters = this.counterPostings(e, byLedger);
@@ -1138,7 +1144,7 @@ export class Money {
 			const toWas = wasCross ? counters.get(to.chart) : undefined;
 			postings.push({ key: fromWas?.key ?? next++, ledger: keep(from.chart, patch.fromBooked, fromWas), amount, memo: fromWas?.memo ?? "", cleared: false });
 			postings.push({ key: toWas?.key ?? next++, ledger: keep(to.chart, patch.toBooked, toWas), amount: -amount, memo: toWas?.memo ?? "", cleared: false });
-		} else if (patch.fromBooked !== undefined || patch.toBooked !== undefined) throw new Invalid(`Both accounts are in ${this.chart(from.chart)?.name}: there's nothing to book it as.`);
+		} else if (patch.fromBooked !== undefined || patch.toBooked !== undefined) throw new Invalid(`Both ${N.accounts} are in ${this.chart(from.chart)?.name}: there's nothing to book it as.`);
 		return this.changeEntry(id, { postings, next, ...(patch.date !== undefined && { date: patch.date }), ...(patch.notes !== undefined && { notes: patch.notes }) });
 	}
 
@@ -1151,7 +1157,7 @@ export class Money {
 		if (!f.amount) throw new Invalid("Give the amount: it can't be zero.");
 		if (chart === undefined) throw new Invalid(`That ${N.ledger} is no longer here.`);
 		const postings = e.postings.map((x) => (x.key === from ? { ...x, amount: x.amount - f.amount } : x));
-		if (postings.find((x) => x.key === from)!.amount === 0) throw new Invalid(`That would take ${this.accountOfLedger(p.ledger)?.name ?? "the account"} to zero: change the amount, or the other ${N.splits}.`);
+		if (postings.find((x) => x.key === from)!.amount === 0) throw new Invalid(`That would take ${this.accountOfLedger(p.ledger)?.name ?? `the ${N.account}`} to zero: change the amount, or the other ${N.postings}.`);
 		return this.changeEntry(id, { postings: [...postings, { key: e.next, ledger: f.ledger, amount: f.amount, memo: f.memo ?? "", cleared: false }], next: e.next + 1 });
 	}
 
@@ -1159,10 +1165,10 @@ export class Money {
 	private checkSplitLedger(e: Entry, from: Posting, ledger: number, split: number | undefined): number | undefined {
 		const l = this.ledger(ledger);
 		const chart = this.ledger(from.ledger)?.chart;
-		if (!l) throw new Invalid(`That ${N.category} is no longer here.`);
+		if (!l) throw new Invalid(`That ${N.ledger} is no longer here.`);
 		const account = this.accountOfLedger(l.id);
-		if (!account && !this.isCategory(l) && !this.isUncategorized(l.id)) throw new Invalid(`A ${N.split} is a ${N.category} or one of your accounts.`);
-		if (l.chart !== chart) throw new Invalid(`${l.name} is in ${this.chart(l.chart)?.name}: a ${N.split} is in ${this.chart(chart ?? 0)?.name}. Move money between ${N.charts} with a transfer.`);
+		if (!account && !this.isCategory(l) && !this.isUncategorized(l.id)) throw new Invalid(`A ${N.posting} is an income or expense ${N.ledger} or one of your ${N.accounts}.`);
+		if (l.chart !== chart) throw new Invalid(`${l.name} is in ${this.chart(l.chart)?.name}: a ${N.posting} is in ${this.chart(chart ?? 0)?.name}. Move money between ${N.charts} with a transfer.`);
 		if (ledger === from.ledger || (account && e.postings.some((x) => x.key !== split && x.ledger === ledger))) throw new Invalid(`${account?.name ?? l.name} is in it already.`);
 		return l.chart;
 	}
@@ -1172,7 +1178,7 @@ export class Money {
 		const e = this.entryOf(id);
 		const p = this.postingOf(e, from);
 		const s = this.postingOf(e, key);
-		if (key === from) throw new Invalid("That is the account it's seen from.");
+		if (key === from) throw new Invalid(`That is the ${N.account} it's seen from.`);
 		if (patch.ledger !== undefined && patch.ledger !== s.ledger) this.checkSplitLedger(e, p, patch.ledger, key);
 		if (patch.amount !== undefined) {
 			checkMinor(patch.amount);
@@ -1181,7 +1187,7 @@ export class Money {
 		if (patch.memo !== undefined && patch.memo.length > 1000) throw new Invalid("A memo can be at most 1,000 characters.");
 		const diff = (patch.amount ?? s.amount) - s.amount;
 		const postings = e.postings.map((x) => (x.key === key ? { ...x, ...patch } : x.key === from ? { ...x, amount: x.amount - diff } : x));
-		if (postings.find((x) => x.key === from)!.amount === 0) throw new Invalid(`That would take ${this.accountOfLedger(p.ledger)?.name ?? "the account"} to zero.`);
+		if (postings.find((x) => x.key === from)!.amount === 0) throw new Invalid(`That would take ${this.accountOfLedger(p.ledger)?.name ?? `the ${N.account}`} to zero.`);
 		return this.changeEntry(id, { postings });
 	}
 
@@ -1190,10 +1196,10 @@ export class Money {
 		const e = this.entryOf(id);
 		this.postingOf(e, from);
 		const s = this.postingOf(e, key);
-		if (key === from) throw new Invalid("That is the account it's seen from.");
-		if (e.postings.length <= 2) throw new Invalid(`It is the only ${N.split}: change it instead.`);
+		if (key === from) throw new Invalid(`That is the ${N.account} it's seen from.`);
+		if (e.postings.length <= 2) throw new Invalid(`It is the only ${N.posting}: change it instead.`);
 		const postings = e.postings.filter((x) => x.key !== key).map((x) => (x.key === from ? { ...x, amount: x.amount + s.amount } : x));
-		if (postings.find((x) => x.key === from)!.amount === 0) throw new Invalid(`That would take the account to zero: delete the ${N.transaction} instead.`);
+		if (postings.find((x) => x.key === from)!.amount === 0) throw new Invalid(`That would take the ${N.account} to zero: delete the ${N.entry} instead.`);
 		return this.changeEntry(id, { postings });
 	}
 
@@ -1235,7 +1241,7 @@ export class Money {
 
 	private checkPortions(p: Posting, portions: Portion[]): Portion[] {
 		if (!portions.length) throw new Invalid(`An ${N.Attribution.toLowerCase()} has at least one ${N.portion}.`);
-		if (portions.length > 50) throw new Invalid(`An ${N.Attribution.toLowerCase()} has at most 50 ${N.portion}s.`);
+		if (portions.length > 50) throw new Invalid(`An ${N.Attribution.toLowerCase()} has at most 50 ${N.portions}.`);
 		let sum = 0;
 		const out = portions.map((x) => {
 			checkMinor(x.amount);
@@ -1247,7 +1253,7 @@ export class Money {
 			const classified = !x.unclassified || subject !== null || context !== null;
 			return { amount: x.amount, subject, subjectName: subject === null ? "" : String(x.subjectName ?? "").slice(0, 200), context, contextName: context === null ? "" : String(x.contextName ?? "").slice(0, 200), unclassified: !classified };
 		});
-		if (sum !== p.amount) throw new Invalid(`The ${N.portion}s add up to ${sum} minor units, not the posting's ${p.amount}.`);
+		if (sum !== p.amount) throw new Invalid(`The ${N.portions} add up to ${money(sum, this.currency())}, not the posting's ${money(p.amount, this.currency())}.`);
 		return out;
 	}
 
@@ -1370,9 +1376,9 @@ export class Money {
 
 	/** Links a file to an entry or an obligation; its title is the file's name unless given. The file needn't exist. */
 	addDocument(f: { entry?: number; obligation?: number; path: string; title?: string; notes?: string }, options: { inData?: boolean } = {}): Doc {
-		if (f.entry !== undefined && !this.entry(f.entry)) throw new Invalid(`That ${N.transaction} is no longer here.`);
+		if (f.entry !== undefined && !this.entry(f.entry)) throw new Invalid(`That ${N.entry} is no longer here.`);
 		if (f.obligation !== undefined && !this.obligation(f.obligation)) throw new Invalid(`That ${N.obligation} is no longer here.`);
-		if ((f.entry === undefined) === (f.obligation === undefined)) throw new Invalid(`A document is linked to a ${N.transaction} or an ${N.obligation}.`);
+		if ((f.entry === undefined) === (f.obligation === undefined)) throw new Invalid(`A ${N.document} is linked to a ${N.entry} or a ${N.obligation}.`);
 		const path = options.inData ? IN_DATA + f.path : checkPath(f.path);
 		const title = tidyName(f.title?.trim() || fileName(path), "A title");
 		return this.store.add<DocumentState>(DOCUMENT, { entry: f.entry ?? null, obligation: f.obligation ?? null, title, path, notes: checkNotes(f.notes ?? "") }, this.now());
@@ -1422,7 +1428,7 @@ export class Money {
 		if (!this.chart(f.chart)) throw new Invalid(`That ${N.chart} is no longer here.`);
 		const parties = [f.creditor, f.debtor];
 		const entities = parties.filter((p) => p?.kind === "entity").length;
-		if (entities !== 1 || parties.some((p) => p?.kind !== "entity" && p?.kind !== "counterparty")) throw new Invalid(`An ${N.obligation} is between the ${N.chart}'s ${N.entity} and a ${N.counterparty}.`);
+		if (entities !== 1 || parties.some((p) => p?.kind !== "entity" && p?.kind !== "counterparty")) throw new Invalid(`A ${N.obligation} is between the ${N.entity} of its ${N.chart} and a ${N.counterparty}.`);
 		const c = parties.find((p) => p.kind === "counterparty") as { kind: "counterparty"; id: number };
 		if (!this.counterparty(c.id)) throw new Invalid(`Choose the ${N.counterparty}.`);
 		f.due = checkDate(f.due, "Due");
@@ -1451,8 +1457,8 @@ export class Money {
 		if (before.estimate && patch.amount !== undefined && patch.amount !== before.amount) next.estimate = false;
 		this.checkObligation(next);
 		const settled = this.settledOf(id);
-		if (settled && (next.chart !== before.chart || this.direction(next) !== this.direction(before))) throw new Invalid(`It has ${N.settlement}s: its ${N.chart} and direction stay.`);
-		if (next.amount + this.adjustedOf(id) < settled) throw new Invalid(`${settled} minor units of it are settled: its amount can't be less.`);
+		if (settled && (next.chart !== before.chart || this.direction(next) !== this.direction(before))) throw new Invalid(`It has ${N.settlements}: its ${N.chart} and direction stay.`);
+		if (next.amount + this.adjustedOf(id) < settled) throw new Invalid(`${money(settled, this.currency())} of it is settled: its amount can't be less.`);
 		return this.store.change<ObligationState>(OBLIGATION, id, next, this.now());
 	}
 
@@ -1542,18 +1548,18 @@ export class Money {
 		if (o.void) throw new Invalid(`It is void: restore it first.`);
 		const e = this.entry(f.entry);
 		const p = e?.postings.find((x) => x.key === f.posting);
-		if (!e || !p || e.opening !== null) throw new Invalid(`That ${N.transaction} is no longer here.`);
+		if (!e || !p || e.opening !== null) throw new Invalid(`That ${N.entry} is no longer here.`);
 		const account = this.accountOfLedger(p.ledger);
-		if (!account) throw new Invalid(`An ${N.obligation} is settled by money in or out of one of your accounts.`);
+		if (!account) throw new Invalid(`A ${N.obligation} is settled by money in or out of one of your ${N.accounts}.`);
 		if (account.chart !== o.chart) throw new Invalid(`${account.name} is in ${this.chart(account.chart)?.name}, the ${N.obligation} in ${this.chart(o.chart)?.name}.`);
 		const receivable = this.direction(o) === "receivable";
 		if (sign(p.amount) !== (receivable ? 1 : -1)) throw new Invalid(receivable ? `It is owed to you: settle it with money in.` : `You owe it: settle it with money out.`);
 		checkMinor(f.amount);
 		if (f.amount <= 0) throw new Invalid("Give the amount it settles: more than zero.");
 		const capacity = this.capacity(e.id, p.key);
-		if (f.amount > capacity) throw new Invalid(`Only ${capacity} minor units of that ${N.transaction} are left to apply.`);
+		if (f.amount > capacity) throw new Invalid(`Only ${money(capacity, this.currency())} of that ${N.entry} is left to apply.`);
 		const outstanding = this.outstanding(o);
-		if (f.amount > outstanding) throw new Invalid(`Only ${outstanding} minor units are outstanding: record more as an ${N.adjustment}, or apply less.`);
+		if (f.amount > outstanding) throw new Invalid(`Only ${money(outstanding, this.currency())} is outstanding: record more as an ${N.adjustment}, or apply less.`);
 		return this.store.add<SettlementState>(SETTLEMENT, { obligation: o.id, entry: e.id, posting: p.key, amount: f.amount }, this.now(), e.date);
 	}
 
@@ -1569,7 +1575,7 @@ export class Money {
 		if (!f.amount) throw new Invalid("Give the amount: it can't be zero.");
 		const date = checkDate(f.date || this.today(), "Date");
 		const reason = checkNotes(f.reason ?? "");
-		if (this.outstanding(o) + f.amount < 0) throw new Invalid(`That takes it below zero: only ${this.outstanding(o)} minor units are outstanding.`);
+		if (this.outstanding(o) + f.amount < 0) throw new Invalid(`That takes it below zero: only ${money(this.outstanding(o), this.currency())} is outstanding.`);
 		return this.store.add<AdjustmentState>(ADJUSTMENT, { obligation: o.id, amount: f.amount, date, reason }, this.now(), date);
 	}
 

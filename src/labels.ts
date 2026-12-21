@@ -1,66 +1,72 @@
 // Every word Money's screens show for its concepts, in one place, so the wording can change here
 // alone: screen and column titles, field and action labels, filter options, empty states and the
-// nouns messages use. The concepts are LifeOR2's (docs/architecture.md, "Glossary"); the screens
-// may call them more plainly, as income and expense ledger accounts are "categories" for now.
-// The manifest's screen titles (toolbelt.json) repeat `SCREENS`: change both.
+// nouns messages use. Screens use LifeOR2's names (docs/architecture.md, "Glossary"): journal
+// entries, ledger accounts (income and expense ones too), financial accounts, postings, monetary
+// obligations. The manifest's screen titles (toolbelt.json) repeat `SCREENS`: change both.
 
 const listOf = (items: string[]) => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
 /** Nouns the screens and messages use for each concept. */
 export const N = {
-	chart: "chart",
-	charts: "charts",
-	Chart: "Chart",
+	chart: "chart of accounts",
+	charts: "charts of accounts",
+	Chart: "Chart of accounts",
 	Charts: "Charts of accounts",
 	ledger: "ledger account",
+	ledgers: "ledger accounts",
 	Ledger: "Ledger account",
 	Ledgers: "Ledger accounts",
-	/** An income or expense ledger account, as the screens call it. */
-	category: "category",
-	categories: "categories",
-	Category: "Category",
-	Categories: "Categories",
-	account: "account",
-	accounts: "accounts",
-	Account: "Account",
-	Accounts: "Accounts",
-	transaction: "transaction",
-	transactions: "transactions",
-	Transaction: "Transaction",
-	Transactions: "Transactions",
-	split: "split",
-	splits: "splits",
-	Split: "Split",
-	Splits: "Splits",
+	account: "financial account",
+	accounts: "financial accounts",
+	Account: "Financial account",
+	Accounts: "Financial accounts",
+	entry: "journal entry",
+	entries: "journal entries",
+	Entry: "Journal entry",
+	Entries: "Journal entries",
+	posting: "posting",
+	postings: "postings",
+	Posting: "Posting",
+	Postings: "Postings",
 	transfer: "transfer",
 	Transfer: "Transfer",
 	counterparty: "counterparty",
 	counterparties: "counterparties",
 	Counterparty: "Counterparty",
 	Counterparties: "Counterparties",
-	obligation: "obligation",
-	obligations: "obligations",
-	Obligation: "Obligation",
-	Obligations: "Obligations",
+	obligation: "monetary obligation",
+	obligations: "monetary obligations",
+	Obligation: "Monetary obligation",
+	Obligations: "Monetary obligations",
 	settlement: "settlement",
+	settlements: "settlements",
 	Settlements: "Settlements",
 	adjustment: "adjustment",
+	adjustments: "adjustments",
 	Adjustments: "Adjustments",
 	expected: "expected flow",
+	expecteds: "expected flows",
 	Expected: "Expected flow",
+	Expecteds: "Expected flows",
+	attribution: "attribution",
 	Attribution: "Attribution",
 	portion: "portion",
+	portions: "portions",
+	subject: "subject",
 	Subject: "Subject",
+	context: "context",
 	Context: "Context",
-	receipt: "receipt",
-	Receipts: "Receipts",
+	document: "document",
+	documents: "documents",
 	Documents: "Documents",
 	entity: "reporting entity",
 	Entity: "Reporting entity",
+	schedule: "commitment schedule",
+	Schedule: "Commitment schedule",
 } as const;
 
 /** The manifest's screens' titles (toolbelt.json repeats them). */
-export const SCREENS = { transactions: "Transactions", accounts: "Accounts", counterparties: "Counterparties", obligations: "Obligations", settings: "Settings" };
+export const SCREENS = { transactions: N.Entries, accounts: N.Accounts, counterparties: N.Counterparties, obligations: N.Obligations, settings: "Settings" };
 
 /** The five types of ledger account, as the screens name them. */
 export const LEDGER_TYPE_LABELS = {
@@ -81,13 +87,13 @@ export const ACCOUNT_KIND_LABELS = {
 	other: { label: "Other", plural: "Other" },
 } as const;
 
-/** What an obligation is from the reporting entity's side, and its derived status. */
-export const DIRECTION_LABELS = { receivable: "Owed to us", payable: "We owe" } as const;
-export const STATUS_LABELS = { open: "Open", partly: "Partly paid", paid: "Paid", overdue: "Overdue", void: "Void" } as const;
-/** The Status filter's option for expected flows (the Upcoming table). */
-export const UPCOMING_LABEL = "Upcoming";
+/** What a monetary obligation is from the reporting entity's side, and its derived status. */
+export const DIRECTION_LABELS = { receivable: "Receivable", payable: "Payable" } as const;
+export const STATUS_LABELS = { open: "Open", partly: "Partly settled", paid: "Settled", overdue: "Overdue", void: "Void" } as const;
+/** The Status filter's option for expected flows (the Expected flows table). */
+export const UPCOMING_LABEL = N.Expecteds;
 
-/** The names of the system ledger accounts every chart has (renamable). */
+/** The names of the system ledger accounts every chart of accounts has (renamable). */
 export const SYSTEM_LEDGER_NAMES = {
 	opening: "Opening balances",
 	between: "Between charts",
@@ -97,15 +103,15 @@ export const SYSTEM_LEDGER_NAMES = {
 
 /** The labels of fields, columns and actions. */
 export const L = {
-	// Transactions
+	// Journal entries
 	newTransaction: "New",
-	newTransactionTitle: "New transaction",
+	newTransactionTitle: `New ${N.entry}`,
 	newTransfer: "Transfer",
 	newTransferTitle: "Transfer",
 	counterparty: N.Counterparty,
 	amount: "Amount",
 	date: "Date",
-	category: N.Category,
+	category: N.Ledger,
 	account: N.Account,
 	cleared: "Cleared",
 	notes: "Notes",
@@ -116,7 +122,7 @@ export const L = {
 	to: "To",
 	bookedFrom: "From books it as",
 	bookedTo: "To books it as",
-	splitTo: "Category or account",
+	splitTo: N.Ledger,
 	memo: "Memo",
 	balance: "Balance",
 	markCleared: "Mark cleared",
@@ -126,37 +132,37 @@ export const L = {
 	open: "Open",
 	edit: "Edit",
 	remove: "Remove",
-	addSplit: "Add split",
-	addSplitTitle: "Add split",
-	editSplitTitle: "Edit split",
+	addSplit: `Add ${N.posting}`,
+	addSplitTitle: `Add ${N.posting}`,
+	editSplitTitle: `Edit ${N.posting}`,
 	splitOff: "Split off",
-	splitAttribution: "Split attribution",
-	splitOffTitle: "Split off part",
-	editPortionTitle: "Attribution",
-	addReceipt: "Add receipt",
-	editReceiptTitle: "Edit receipt",
+	splitAttribution: `Split ${N.attribution}`,
+	splitOffTitle: `Split off a ${N.portion}`,
+	editPortionTitle: N.Attribution,
+	addReceipt: `Add ${N.document}`,
+	editReceiptTitle: `Edit ${N.document}`,
 	file: "File",
 	title: "Title",
 	openFile: "Open",
 	reveal: "Show in Finder",
 	settle: "Settle",
-	settleTitle: "Settle an obligation",
+	settleTitle: `Settle a ${N.obligation}`,
 	settles: "Settles",
 	otherSide: "Other side",
 	transferTo: (name: string) => `Transfer to ${name}`,
 	transferFrom: (name: string) => `Transfer from ${name}`,
 	noCounterparty: "No counterparty",
-	noCategory: "No category",
-	splitCount: (n: number) => `${n} splits`,
+	noCategory: `No ${N.ledger}`,
+	splitCount: (n: number) => `${n} ${N.postings}`,
 	unclassified: "Unclassified",
 	general: "Classified: nothing in particular",
-	accountChoice: (name: string) => `Account: ${name}`,
+	accountChoice: (name: string) => `${N.Account}: ${name}`,
 	// Filters
 	attributionFilter: N.Attribution,
 	unclassifiedOption: "Unclassified",
 	dateRanges: { "this-month": "This month", "last-month": "Last month", "30d": "Last 30 days", "90d": "Last 90 days", "this-year": "This year", "last-year": "Last year" },
-	// Accounts
-	newAccount: "New account",
+	// Financial accounts
+	newAccount: `New ${N.account}`,
 	name: "Name",
 	kind: "Kind",
 	chart: N.Chart,
@@ -167,17 +173,17 @@ export const L = {
 	unarchive: "Unarchive",
 	archiveFilter: "Archive",
 	archivedOption: "Archived",
-	accountTransaction: "New transaction",
+	accountTransaction: `New ${N.entry}`,
 	total: "Total",
 	// Counterparties
-	newCounterparty: "New counterparty",
-	newCounterpartyTitle: "New counterparty",
-	defaultLedger: "Default category",
+	newCounterparty: `New ${N.counterparty}`,
+	newCounterpartyTitle: `New ${N.counterparty}`,
+	defaultLedger: `Default ${N.ledger}`,
 	worldThing: "In World",
 	lastUsed: "Last",
-	// Obligations
+	// Monetary obligations
 	newObligation: "New",
-	newObligationTitle: "New obligation",
+	newObligationTitle: `New ${N.obligation}`,
 	direction: "Direction",
 	reference: "Reference",
 	due: "Due",
@@ -186,44 +192,44 @@ export const L = {
 	status: "Status",
 	statusFilter: "Status",
 	directionFilter: "Direction",
-	addAdjustment: "Add adjustment",
-	addAdjustmentTitle: "Add adjustment",
+	addAdjustment: `Add ${N.adjustment}`,
+	addAdjustmentTitle: `Add ${N.adjustment}`,
 	reason: "Reason",
 	obligation: N.Obligation,
 	voidIt: "Void",
 	unvoid: "Restore",
-	addDocument: "Add document",
-	addDocumentTitle: "Add document",
-	upcoming: "Upcoming",
+	addDocument: `Add ${N.document}`,
+	addDocumentTitle: `Add ${N.document}`,
+	upcoming: N.Expecteds,
 	expectedTitle: (reference: string, amount: string, direction: "receivable" | "payable", party: string, estimate: boolean) => `${reference}: ${estimate ? "about " : ""}${amount} ${direction === "receivable" ? "from" : "to"} ${party}`,
 	noAmount: "a variable amount",
 	nobody: "nobody",
 	estimate: "Estimate",
 	estimateHint: "A variable amount: World's estimate until you change it",
 	fromWorld: "From World",
-	schedule: "Schedule",
+	schedule: N.Schedule,
 	arrangementTerm: (arrangement: string, term: string) => `${term} · ${arrangement}`,
 	fromSchedule: (arrangement: string, term: string) => `From ${arrangement}'s ${term} in World.`,
 	together: (names: string[], direction: "receivable" | "payable") => (direction === "receivable" ? `${listOf(names)} owe it together.` : `Owed to ${listOf(names)} together.`),
 	otherCurrency: (terms: string[], currency: string) => `Not shown: ${listOf(terms)} ${terms.length === 1 ? "is" : "are"} in another currency than ${currency}.`,
 	suggested: "Looks like it pays",
 	settleSuggested: "Settle it",
-	settleWith: "Settle with a transaction",
-	settleWithTitle: "Settle with a transaction",
-	transaction: N.Transaction,
+	settleWith: `Settle with a ${N.entry}`,
+	settleWithTitle: `Settle with a ${N.entry}`,
+	transaction: N.Posting,
 	// Settings
 	currency: "Home currency",
 	currencyCard: "Currency",
-	newChart: "New chart",
-	newChartTitle: "New chart",
+	newChart: `New ${N.chart}`,
+	newChartTitle: `New ${N.chart}`,
 	editChartTitle: "Edit {name}",
 	entity: N.Entity,
 	entityName: "Name without World",
-	newLedger: "New category",
-	newLedgerTitle: "New category",
+	newLedger: `New ${N.ledger}`,
+	newLedgerTitle: `New ${N.ledger}`,
 	editLedgerTitle: "Edit {name}",
 	type: "Type",
-	group: "Group",
+	group: "Parent account",
 	used: "Used",
 	moveUp: "Move up",
 	moveDown: "Move down",
