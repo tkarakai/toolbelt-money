@@ -39,7 +39,8 @@
       "services.changes",
       "preferences",
       "ui.segmented-field",
-      "ui.date-styles"
+      "ui.date-styles",
+      "ui.section-button-label"
     ]
   },
   "services": {

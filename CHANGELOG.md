@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Drawer sections name the buttons an icon alone doesn't explain: **Settle it** on a suggested settlement is a filled button, **Settle** in Settles is named when there's no suggestion, **Split attribution** in Postings is named (Add posting beside it is now a plus), and a monetary obligation's **Settle with a journal entry** and **Add adjustment** are outlined buttons. On a phone or a narrow drawer they sit under the section's title. Needs ToolBelt 0.51 or newer; older ToolBelts show the icons alone.
+- Built on SDK 0.40.0 (was 0.39.0).
 
 ## 0.2.0 — 2026-12-21
 - Built on SDK 0.39.0. In or out (New journal entry and a journal entry's drawer), Receivable or payable (New monetary obligation and its drawer) and a ledger account's Income or expense are segmented controls that ←/→ move through; ToolBelt 0.49 still shows a dropdown. The keyboard flow stays: N, type the counterparty (Return picks it), Tab through Amount, In or out and Ledger account, and Return in a one-line field saves (ToolBelt 0.50.0).

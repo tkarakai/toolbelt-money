@@ -357,7 +357,8 @@ function splitsCard(n: Names, s: Seen, facts: ReturnType<typeof factsOf>): Node 
 	return {
 		type: "card",
 		title: N.Postings,
-		actions: [ui.action("add-split"), ...(facts.split || facts.portions || !facts.category ? [] : [ui.action("split-attribution")])],
+		// Add is a plus; Split attribution is named, as a split icon alone doesn't say what it divides.
+		actions: [ui.action("add-split"), ...(facts.split || facts.portions || !facts.category ? [] : [ui.action("split-attribution", undefined, { showLabel: true })])],
 		children: facts.split
 			? [
 					{
@@ -415,7 +416,9 @@ function settlesCard(n: Names, s: Seen, ctx: Context, facts: ReturnType<typeof f
 	return {
 		type: "card",
 		title: L.settles,
-		actions: [...(hit ? [ui.action("settle-suggested", undefined, { primary: true })] : []), ui.action("settle-transaction")],
+		// The suggestion's Settle it is the section's main action, filled and named; the plain Settle
+		// beside it stays an icon. Alone, Settle is named too, or its check mark reads as a status.
+		actions: hit ? [ui.action("settle-suggested", undefined, { primary: true, showLabel: true }), ui.action("settle-transaction")] : [ui.action("settle-transaction", undefined, { showLabel: true })],
 		children: o
 			? [{ type: "text", text: typed.text([`${L.suggested} ${n.m.obligationTitle(o)}${o.context !== null ? ` (${n.w.name(o.context, o.contextName)})` : ""}: `, amount(n.m.outstanding(o), n.cur(o.chart)), ` ${L.due.toLowerCase()} `, nearDay(o.due, n.today), "."]) }]
 			: !list.length
@@ -1069,7 +1072,8 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 			{
 				type: "card",
 				title: N.Settlements,
-				actions: !o.void && status !== "paid" ? [ui.action("settle-obligation")] : [],
+				// The section's main action, named and outlined.
+				actions: !o.void && status !== "paid" ? [ui.action("settle-obligation", undefined, { showLabel: true })] : [],
 				children: !settlements.length
 					? [{ type: "text", text: o.void ? "Void: it owes nothing." : `Paid? Press S to settle it with the ${N.entry} that paid it.`, tone: "muted" }]
 					: [
@@ -1090,7 +1094,8 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 			{
 				type: "card",
 				title: N.Adjustments,
-				actions: [ui.action("add-adjustment")],
+				// Named: a ± alone doesn't say it adds a credit or a fee.
+				actions: [ui.action("add-adjustment", undefined, { showLabel: true })],
 				children: !adjustments.length
 					? [{ type: "text", text: "A credit or a late fee changes what it claims.", tone: "muted" }]
 					: [{ type: "list", id: "adjustments", of: "adjustments", items: adjustments.map((a) => ({ id: String(a.id), title: a.reason.split("\n")[0] || (a.amount < 0 ? "Credit" : "Fee"), subtitle: nearDay(a.date, n.today), meta: signed(a.amount, code), icon: a.amount < 0 ? "minus" : "plus", actions: ui.itemActions("adjustments") })) }],
