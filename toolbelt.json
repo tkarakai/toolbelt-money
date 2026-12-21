@@ -37,7 +37,9 @@
       "agent.required-fields",
       "services",
       "services.changes",
-      "preferences"
+      "preferences",
+      "ui.segmented-field",
+      "ui.date-styles"
     ]
   },
   "services": {

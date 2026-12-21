@@ -5,7 +5,7 @@
 // decimals (ToolBelt's Language & region). Screens show amounts and dates as typed values that
 // ToolBelt formats (ui.ts); text Money writes itself (messages, toasts, history, agents' choices)
 // goes through `moneyText` and `dateText` here, the SDK's formatting with the person's preferences.
-import { CURRENCIES, currencyOf, formatDate, formatMoney, type Preferences } from "@toolbelt/sdk";
+import { CURRENCIES, currencyOf, DEFAULT_PREFERENCES, formatDate, formatMoney, formatMonth, localDateParts, localToday, type Preferences } from "@toolbelt/sdk";
 import { Invalid } from "./store";
 
 export { DEFAULT_PREFERENCES, type Preferences } from "@toolbelt/sdk";
@@ -47,30 +47,30 @@ export const moneyText = (minor: number, code: string, prefs: Preferences, plus 
 
 // ── dates ───────────────────────────────────────────────────────────────
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-/** A local date for an epoch time. */
-export const localDate = (at: number) => {
-	const d = new Date(at);
-	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
+/**
+ * Today's local date (`YYYY-MM-DD`) in the person's time zone (Language & region), not the Mac's:
+ * the day `ctx.today()` gives, at the moment `at` (Money's clock, which tests set).
+ */
+export const todayIn = (prefs: Preferences, at: number) => localToday(prefs, at);
 /** A local date (`YYYY-MM-DD`), as date fields send them; "" is refused. */
 export function checkDate(v: string, label: string): string {
 	const date = v.slice(0, 10);
-	const at = new Date(`${date}T00:00:00`).getTime();
 	if (!v) throw new Invalid(`Give ${label === "Date" ? "the date" : `its ${label.toLowerCase()}`}.`);
-	if (!DATE.test(date) || Number.isNaN(at) || localDate(at) !== date) throw new Invalid(`${label} isn't a date: "${v}".`);
+	if (!localDateParts(date)) throw new Invalid(`${label} isn't a date: "${v}".`);
 	return date;
 }
 /** A local date as the person reads it, by their region: "Mar 3, 2027" (US), "3 Mar 2027" elsewhere. */
 export const dateText = (date: string, prefs: Preferences) => formatDate(date.slice(0, 10), prefs);
-/** "December 2026": a month's name, as group headers show it. */
-export const monthWords = (date: string) => `${MONTHS[Number(date.slice(5, 7)) - 1] ?? ""} ${date.slice(0, 4)}`;
-/** "Jan 2027": a monthly period's name, kept in a schedule occurrence's reference. */
-export const periodWords = (date: string) => `${(MONTHS[Number(date.slice(5, 7)) - 1] ?? "").slice(0, 3)} ${date.slice(0, 4)}`;
-/** "Jan 5, 2027": a day kept in a weekly or daily occurrence's reference (kept text, not formatted for a region). */
-export const dayWords = (date: string) => `${periodWords(date).slice(0, 3)} ${Number(date.slice(8, 10))}, ${date.slice(0, 4)}`;
+/** A local date's month and year ("Jan 2027"; with `long`, "January 2027"), the same in every region. */
+export const monthText = (date: string, long = false) => {
+	const p = localDateParts(date.slice(0, 10));
+	return p ? formatMonth(p, long) : date;
+};
+/**
+ * A day kept in text Money stores, such as a weekly occurrence's reference: "Jan 5, 2027", in one
+ * form whatever the person's region (the person may edit it, and it must not change with Settings).
+ */
+export const keptDay = (date: string) => formatDate(date.slice(0, 10), DEFAULT_PREFERENCES);
 /** A local date `n` days later (earlier when negative), by the calendar. */
 export const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 /** Whole days from `a` to `b` (negative when `b` is earlier). */

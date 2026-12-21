@@ -8,7 +8,7 @@
 // for the person, amounts and dates in them written by the person's preferences.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { checkDate, checkNotes, currency, DEFAULT_CURRENCY, DEFAULT_PREFERENCES, dateText, listWords, localDate, MAX_AMOUNT, moneyText, tidyName, type Currency, type Preferences } from "./amounts";
+import { checkDate, checkNotes, currency, DEFAULT_CURRENCY, DEFAULT_PREFERENCES, dateText, listWords, MAX_AMOUNT, moneyText, tidyName, todayIn, type Currency, type Preferences } from "./amounts";
 import { ACCOUNT_KIND_LABELS, L, LEDGER_TYPE_LABELS, N, SYSTEM_LEDGER_NAMES } from "./labels";
 import type { Occurrence } from "./schedules";
 import { Invalid, type Current, type Store } from "./store";
@@ -263,8 +263,9 @@ export class Money {
 		readonly prefs: () => Preferences = () => DEFAULT_PREFERENCES,
 	) {}
 
+	/** Today in the person's time zone (`ctx.today()`, by Money's clock): what's overdue, due soon, or can't be in the future. */
 	today(): string {
-		return localDate(this.now());
+		return todayIn(this.prefs(), this.now());
 	}
 
 	/** The person's chart with its default ledger accounts, once (`meta.seeded`), in the person's currency. */

@@ -5,14 +5,14 @@
 // `ctx.preferences`. Screens are drawn in ui.ts; everything they offer is declared
 // in declared.ts; World's subjects come through world.ts. Every change is written before its event
 // returns, so there's never pending work.
-import { dataDir, DEFAULT_PREFERENCES, InvalidInput, parseMoney, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord, type View } from "@toolbelt/sdk";
+import { dataDir, DEFAULT_PREFERENCES, formatTime, InvalidInput, parseMoney, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord, type View } from "@toolbelt/sdk";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { about, aboutParams, ATTRIBUTIONS, changedIds, fingerprints, IDS_LIMIT } from "./attributions";
 import { OBLIGATIONS_SERVICE, SIGNAL_LIMIT, status as obligationStatus, statusFingerprints, statusParams } from "./obligations";
 import { ACCOUNTS, bindLists, COUNTERPARTIES, OBLIGATIONS, SETTINGS, surface, TRANSACTIONS, ui } from "./declared";
 import { L, N } from "./labels";
-import { addDays, BETWEEN_CURRENCIES, currencies, currency, currencyNamed, HORIZON_DAYS, isAccountKind, isCategoryType, localDate, MAX_AMOUNT, Money, type Doc, type Obligation, type Party, type Portion } from "./model";
+import { addDays, BETWEEN_CURRENCIES, currencies, currency, currencyNamed, HORIZON_DAYS, isAccountKind, isCategoryType, MAX_AMOUNT, Money, type Doc, type Obligation, type Party, type Portion } from "./model";
 import { describe } from "./preview";
 import { scheduleOccurrences, type ArrangementDetail } from "./schedules";
 import { SAMPLE_ACCOUNTS, SAMPLE_ATTRIBUTIONS, SAMPLE_CHARTS, SAMPLE_CURRENCY, SAMPLE_COUNTERPARTIES, SAMPLE_OBLIGATIONS, SAMPLE_RECEIPTS, SAMPLE_SPLITS, SAMPLE_TRANSACTIONS, SAMPLE_TRANSFERS } from "./sample";
@@ -136,15 +136,18 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		if (syncedDay !== undefined && syncedDay !== m().today() && w.schedules(ctx)) void w.changed(ctx);
 	}
 
-	/** At each local midnight, World is asked again so occurrences that came due become obligations. */
+	/**
+	 * At each midnight in the person's time zone (Language & region), World is asked again so
+	 * occurrences that came due become obligations. A render on a new day does too (`touch`).
+	 */
 	function everyDay(ctx: Context) {
 		if (midnight) clearTimeout(midnight);
-		const at = new Date(now());
-		at.setHours(24, 0, 5, 0);
+		const [h, mi, sec] = formatTime(now(), { ...prefs(), hourCycle: "h23" }, true).split(":").map(Number);
+		const untilMidnight = (86_400 - (h * 3_600 + mi * 60 + sec)) * 1_000 + 5_000;
 		midnight = setTimeout(() => {
 			if (w.schedules(ctx)) void w.changed(ctx);
 			everyDay(ctx);
-		}, Math.max(1_000, at.getTime() - now()));
+		}, Math.max(1_000, untilMidnight));
 		(midnight as { unref?: () => void }).unref?.();
 	}
 
@@ -236,9 +239,12 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 	/**
 	 * A money field's value, in minor units of `code` (its chart's currency), or null when empty.
 	 * ToolBelt sends `{ minor, currency }`; text is read by the person's region as a money field
-	 * reads it. Another currency is refused: moving money between currencies comes later.
+	 * reads it. Another currency is refused (also `picked`, the one the person chose beside an empty
+	 * amount): moving money between currencies comes later.
 	 */
-	function moneyFrom(value: unknown, code: string, label = "The amount"): number | null {
+	function moneyFrom(value: unknown, code: string, label = "The amount", picked?: unknown): number | null {
+		// Another currency picked beside an empty amount, where the chart fixes it: said in words.
+		if (typeof picked === "string" && picked !== code) throw new InvalidInput(`${label} stays in ${code}, the currency of its ${N.chart}: ${BETWEEN_CURRENCIES.charAt(0).toLowerCase()}${BETWEEN_CURRENCIES.slice(1)}.`);
 		if (value === null || value === undefined || (typeof value === "string" && !value.trim())) return null;
 		let minor: number | null = null;
 		if (typeof value === "object" && !Array.isArray(value)) {
@@ -442,14 +448,59 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		return { context: r?.id ?? "", ...(suggested && { subject: suggested.id }) };
 	}
 
-	function draftField(k: string, field: string, value: unknown, ctx: Context) {
+	/** The open account a dialog moves to for a currency: the one used last in it, else the first. */
+	function accountIn(code: string): string | undefined {
+		const fits = (a: { chart: number; archived: boolean }) => !a.archived && m().chartCurrency(a.chart).code === code;
+		const byLedger = m().accountsByLedger();
+		const last = m().entries().flatMap((e) => m().cashPostings(e, byLedger)).find((c) => fits(c.account));
+		const id = last?.account.id ?? m().accounts().find(fits)?.id;
+		return id === undefined ? undefined : String(id);
+	}
+	/**
+	 * A New dialog's draft moved to the currency the person picked beside its empty amount (the
+	 * `field` event's `currency`): to an account, or a chart, in it. Undefined where the dialog's
+	 * chart is fixed, or nothing is kept in that currency.
+	 */
+	function inCurrency(d: Draft, code: string): object | undefined {
+		const chart = m().charts().find((c) => c.currency === code);
+		switch (d.dialog) {
+			case "transaction-new": {
+				const account = accountIn(code);
+				return account ? { account, amount: null } : undefined;
+			}
+			case "transfer-new": {
+				const from = accountIn(code);
+				return from ? { from, amount: null } : undefined;
+			}
+			case "obligation-new":
+				return chart && { chart: String(chart.id), amount: null };
+			case "account-new":
+				return chart && { chart: String(chart.id), opening: null };
+		}
+		return undefined;
+	}
+
+	function draftField(k: string, field: string, value: unknown, ctx: Context, picked?: unknown) {
 		const d = drafts.get(k);
 		if (!d) return false;
 		const set = (patch: object) => drafts.set(k, { ...d, ...patch, error: undefined } as Draft);
 		const plain = ["date", "notes", "memo", "reason", "reference", "due", "path", "title", "name", "opened", "entityName"];
 		// An amount, in the currency of the dialog's chart.
 		if ((field === "amount" && "amount" in d) || (field === "opening" && d.dialog === "account-new")) {
-			const minor = moneyFrom(value, draftCode(d), field === "opening" ? "The opening balance" : "The amount");
+			const label = field === "opening" ? "The opening balance" : "The amount";
+			const code = draftCode(d);
+			if (value === null && typeof picked === "string" && picked !== code) {
+				const moved = inCurrency(d, picked);
+				if (!moved) {
+					const what = d.dialog === "transaction-new" || d.dialog === "transfer-new" ? `No open ${N.account} is in ${picked}` : `No ${N.chart} keeps its books in ${picked}`;
+					if (d.dialog === "transaction-new" || d.dialog === "transfer-new" || d.dialog === "obligation-new" || d.dialog === "account-new") throw new InvalidInput(`${what}: ${label.toLowerCase()} stays in ${code}.`);
+				} else {
+					set(moved);
+					ctx.invalidate();
+					return;
+				}
+			}
+			const minor = moneyFrom(value, code, label, picked);
 			if (d.dialog === "transaction-new") set({ amount: minor === null ? null : Math.abs(minor), ...(minor !== null && minor < 0 && { flow: "out", flowSet: true }), ...(minor !== null && minor > 0 && plusWritten(value) && { flow: "in", flowSet: true }) });
 			else if (d.dialog === "transfer-new" || d.dialog === "portion-edit" || d.dialog === "portion-split" || d.dialog === "settle-entry" || d.dialog === "settle-obligation" || d.dialog === "obligation-new") set({ amount: minor === null ? null : Math.abs(minor) });
 			else set({ [field]: minor });
@@ -584,7 +635,8 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		const mm = m();
 		// The sample's amounts are US dollars, whatever the person's currency.
 		const minor = (v: number) => Math.round(v * 100);
-		const day = (ago: number) => localDate(now() - ago * 86_400_000);
+		const today = mm.today();
+		const day = (ago: number) => addDays(today, -ago);
 		mm.store.transaction(() => {
 			const charts = new Map<string, number>([["Personal", mm.charts()[0].id]]);
 			mm.changeChart(mm.charts()[0].id, { currency: SAMPLE_CURRENCY });
@@ -736,6 +788,10 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				toldStatus = statusFingerprints(mm);
 				mm.store.onWrite = () => tellLater(ctx);
 			}
+		},
+		// Another time zone moves midnight (and maybe today): the screens render again by themselves.
+		onPreferences(_preferences, ctx) {
+			if (midnight) everyDay(ctx);
 		},
 		onServiceState(service, _status, ctx) {
 			if (service === SUBJECTS) w.onState(ctx);
@@ -1090,10 +1146,8 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					return;
 				}
 				// ── obligations ──
-				case "new-obligation": {
-					const due = new Date(now() + 30 * 86_400_000);
-					return open1(obligationDraft(String(m().charts()[0].id), localDate(due.getTime())));
-				}
+				case "new-obligation":
+					return open1(obligationDraft(String(m().charts()[0].id), addDays(m().today(), 30)));
 				case "save-obligation":
 					if (drafts.get(k)?.dialog !== "obligation-new") return false;
 					return save(k, instance, OBLIGATIONS, ctx, (d) => {
@@ -1316,8 +1370,8 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 
 	/** A drawer field, saved as it changes; a dialog's field changes its draft. */
 	function fieldEvent(k: string, payload: Record<string, unknown>, ctx: Context, view?: View) {
-		const { form, field, value, rowId } = payload as { form?: string; field?: string; value?: unknown; rowId?: unknown };
-		if (typeof form === "string" && typeof field === "string" && (form.endsWith("-draft") || form === "ledger-move")) return draftField(k, field, value, ctx);
+		const { form, field, value, rowId, currency: picked } = payload as { form?: string; field?: string; value?: unknown; rowId?: unknown; currency?: unknown };
+		if (typeof form === "string" && typeof field === "string" && (form.endsWith("-draft") || form === "ledger-move")) return draftField(k, field, value, ctx, picked);
 		const done = (r: { before: unknown; after: unknown } | undefined) => {
 			ctx.invalidate();
 			return r && r.before === r.after ? { unchanged: true } : undefined;
@@ -1345,7 +1399,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			}
 			if (field === "amount") {
 				// Unsigned, it keeps the way the money moved; a negative amount is money out, "+20" money in.
-				const minor = needAmount(moneyFrom(value, seen.account ? m().chartCurrency(seen.account.chart).code : m().defaultCurrency()));
+				const minor = needAmount(moneyFrom(value, seen.account ? m().chartCurrency(seen.account.chart).code : m().defaultCurrency(), undefined, picked));
 				const amount = minor < 0 || plusWritten(value) ? minor : Math.sign(seen.posting.amount) * minor;
 				return done(guard(() => m().setAmount(e.id, seen.posting.key, amount)));
 			}
@@ -1381,7 +1435,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			if (field === "cleared") return done(guard(() => m().setCleared(seen.entry.id, seen.posting.key, value === true)));
 			let patch: Parameters<Money["changeTransfer"]>[1];
 			if (field === "from" || field === "to") patch = { [field]: accountFrom(value) };
-			else if (field === "amount") patch = { amount: Math.abs(needAmount(moneyFrom(value, m().chartCurrency(seen.account.chart).code))) }; else if (field === "fromBooked" || field === "toBooked") {
+			else if (field === "amount") patch = { amount: Math.abs(needAmount(moneyFrom(value, m().chartCurrency(seen.account.chart).code, undefined, picked))) }; else if (field === "fromBooked" || field === "toBooked") {
 				const cash = m().cashPostings(seen.entry);
 				const side = cash.find((x) => (field === "fromBooked" ? x.posting.amount < 0 : x.posting.amount > 0))!;
 				patch = { [field]: bookedFrom(value, side.account.chart) };
@@ -1397,7 +1451,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			}
 			if (field === "chart" || field === "opened") resync(ctx);
 			if (field === "chart") return done(guard(() => m().changeAccount(a.id, { chart: chartFrom(value) })));
-			if (field === "opening") return done(guard(() => m().changeAccount(a.id, { opening: moneyFrom(value, m().chartCurrency(a.chart).code, "The opening balance") ?? 0 })));
+			if (field === "opening") return done(guard(() => m().changeAccount(a.id, { opening: moneyFrom(value, m().chartCurrency(a.chart).code, "The opening balance", picked) ?? 0 })));
 			if (field === "arrangement") {
 				const r = subjectFrom(value, "arrangement");
 				return done(guard(() => m().changeAccount(a.id, { arrangement: r?.id ?? null, arrangementName: r?.name ?? "" })));
@@ -1430,7 +1484,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				return done(guard(() => m().changeObligation(o.id, o.creditor.kind === "counterparty" ? { creditor: party } : { debtor: party })));
 			}
 			if (field === "amount") {
-				const amount = needAmount(moneyFrom(value, m().chartCurrency(o.chart).code), "the amount owed");
+				const amount = needAmount(moneyFrom(value, m().chartCurrency(o.chart).code, undefined, picked), "the amount owed");
 				if (amount < 0) throw new InvalidInput("Give the amount owed: more than zero. Credits are adjustments.");
 				return done(guard(() => m().changeObligation(o.id, { amount })));
 			}

@@ -122,13 +122,40 @@ and card descriptions, agents' answers) uses the SDK's `formatMoney` and `format
 `ctx.preferences` (`moneyText`, `dateText`, `Money.moneyIn`, `Money.day`); the SDK re-renders open
 screens when preferences change (capability `preferences`, optional; without it the defaults, US
 English). History keeps a record as it was written then. Kept text is the one exception: a schedule
-occurrence's reference ("Rent, Jan 2027", `periodWords`) is a name stored on the expected flow and
-its obligation, so it has one form.
+occurrence's reference ("Rent, Jan 2027", `monthText`; "Cleaning, Jan 5, 2027", `keptDay`) is a name
+stored on the expected flow and its obligation, so it has one form; a table title that still ends
+in it shows the period typed (`periodTitle`: the month in the `month` style).
+
+**Date styles** (`ui.date-styles`, optional; the SDK writes them as text for older hosts): the
+register's Date, Due, Last used, list subtitles and sentences use `day` ("Dec 28"; "28 Dec" in
+Germany) for this year's dates (`nearDay`); another year's keep the year ("Jan 5, 2027"). The
+register's month header gives the year. `day` rather than `weekday`, so a folded date on a phone
+leaves room for the line it joins.
+
+**Today** is the person's, in their time zone (Language & region): `Money.today()` is
+`localToday(prefs, now)`, what `ctx.today()` gives, with Money's clock so tests can set it. Overdue,
+the urgency groups, Due's "In 5 days", which expected flows are incurred, the Date filter's ranges
+and the latest day an entry may have all count from it.
 
 **Amount fields** are the host's money fields (`type: "money"`, value `{ minor, currency }`), in
 the chart's currency (the `currency` field extra), so the person types amounts their region's way.
 A money field in another currency is refused. Agents set them as "1234.50 USD"; text Money reads
 itself goes through the SDK's `parseMoney` with the person's preferences.
+
+With charts in several currencies, the New dialogs offer the others beside the amount (the field's
+`currencies`; New journal entry and Transfer only those with an open financial account). Picking one
+while the amount is empty (the `field` event's `currency`) moves the dialog there (`inCurrency`):
+New journal entry and Transfer to the open financial account used last in it (From for a
+transfer), New monetary obligation and New financial account to the first chart in it. Elsewhere
+the chart fixes the currency, and a picked one is refused in words ("The amount stays in USD, the
+currency of its chart of accounts: …").
+
+**Choices** of two to four short options are segmented controls (`appearance: "segmented"`,
+`ui.segmented-field`, optional; a dropdown on older hosts): In or out, Receivable or payable, and a
+ledger account's Income or expense. Columns that matter on a phone fold under the title when
+ToolBelt drops them for width (`fold`): the register's Date, Due, Last used and a chart's
+Currency. A folded value stays whole and the line it joins gives way, so Financial accounts'
+Cleared doesn't fold: the kind under the name reads better on a phone.
 
 On screen every amount reads as the financial account sees it: negative is money out of it, "+"
 money in. A money field holds no sign, so a journal entry's direction is its **In or out** field
@@ -337,8 +364,8 @@ reads them from `subjects.arrangements` (World 1.4) and keeps what they mean for
   occurrence waits as an expected flow.
 - **When.** Each time World answers its arrangements (`world.ts` `arranged`): when the service becomes
   available, when World says its subjects changed (`onServiceChange("subjects")`), when a render finds
-  the catalog stale, and on a new day (at local midnight, and on the first render after the day
-  changed). A change that moves which occurrences Money wants (a chart's entity, a new account or
+  the catalog stale, and on a new day (at midnight in the person's time zone, rescheduled when
+  their preferences change, and on the first render after the day changed). A change that moves which occurrences Money wants (a chart's entity, a new account or
   its opening day, a chart's currency) asks World again. Without World nothing is generated or voided:
   what was generated stays.
 
@@ -483,7 +510,8 @@ financial account first" without accounts, else what N and T do.
 - Row actions: Mark cleared (C) or not, on the posting seen, revertible; Delete, which asks first.
 - New (N) starts in the filtered financial account, else the last used, else the first open one,
   today: Counterparty (focused), Amount, In or out, Ledger account, Date, Financial account,
-  Subject and Context (with World, or when set), Cleared, Notes; ⌘↵ saves. Transfer (T): From,
+  Subject and Context (with World, or when set), Cleared, Notes. Return in a one-line field saves
+  (ToolBelt 0.50.0; ⌘↵ anywhere), except in Counterparty's list, where it picks. Transfer (T): From,
   To, Amount (focused), Date, Notes; across charts the books' counter-accounts are set in its
   drawer, and between currencies the dialog's description says it can't and Save is disabled (an
   agent's Save is refused with the same words). Both dialogs offer only open financial accounts
@@ -496,7 +524,7 @@ financial account first" without accounts, else what N and T do.
   attribution; each posting's Edit and Remove), **Attribution** when a posting has several
   portions or there are several postings (each portion's Edit, Split off, Remove), **Settles**
   (Settle a monetary obligation; each settlement's Remove; while `suggested`, "Looks like it pays
-  Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1, 2026." and Settle it, the
+  Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1." and Settle it, the
   card's primary button),
   **Documents** (Add document; Open, Show in Finder, Edit, Remove).
 
