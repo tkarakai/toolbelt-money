@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.2.1 — 2026-12-21
 - Drawer sections name the buttons an icon alone doesn't explain: **Settle it** on a suggested settlement is a filled button, **Settle** in Settles is named when there's no suggestion, **Split attribution** in Postings is named (Add posting beside it is now a plus), and a monetary obligation's **Settle with a journal entry** and **Add adjustment** are outlined buttons. On a phone or a narrow drawer they sit under the section's title. Needs ToolBelt 0.51 or newer; older ToolBelts show the icons alone.
 - Built on SDK 0.40.0 (was 0.39.0).
 
