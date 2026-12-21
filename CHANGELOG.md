@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.2.0 — 2026-12-21
 - Built on SDK 0.39.0. In or out (New journal entry and a journal entry's drawer), Receivable or payable (New monetary obligation and its drawer) and a ledger account's Income or expense are segmented controls that ←/→ move through; ToolBelt 0.49 still shows a dropdown. The keyboard flow stays: N, type the counterparty (Return picks it), Tab through Amount, In or out and Ledger account, and Return in a one-line field saves (ToolBelt 0.50.0).
 - Dates leave out the year when it's this year's: the register's Date and Due read "Dec 28" ("28 Dec" in Germany), as do Last used, the Settles card and lists in drawers; another year's keep it ("Jan 5, 2027"). Periods in expected flows' and scheduled obligations' titles ("Rent, Jan 2027") are typed months.
 - On a phone the register's Date and counterparties' Last used join the line under the title instead of disappearing (ToolBelt 0.50.0). Monetary obligations keep saying how soon each is due there ("67 days overdue").
