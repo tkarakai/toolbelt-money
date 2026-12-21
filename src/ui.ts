@@ -10,6 +10,7 @@ import { accountFacts, ACCOUNTS, ARCHIVED, chartFacts, COUNTERPARTIES, DATE_RANG
 import { ACCOUNT_KIND_LABELS, DIRECTION_LABELS, L, LEDGER_TYPE_LABELS, N, STATUS_LABELS } from "./labels";
 import {
 	accountKind,
+	addDays,
 	currency,
 	daysBetween,
 	fileName,
@@ -18,9 +19,9 @@ import {
 	kindLabel,
 	LEDGER_TYPES,
 	listWords,
-	localDate,
-	monthWords,
 	moneyText,
+	monthText,
+	keptDay,
 	type Account,
 	type AccountKind,
 	type Chart,
@@ -98,6 +99,8 @@ const history = (ctx: Context, row: number, created: number): Node[] =>
 const errorText = (error?: string): Node[] => (error ? [{ type: "text", text: error, tone: "danger" }] : []);
 const idText = (id: number | string | null | undefined) => (id === null || id === undefined ? "" : String(id));
 const muted = (text: string) => ({ text, tone: "muted" as const });
+/** Two to four short, exclusive options as a segmented control (`ui.segmented-field`; a dropdown on older hosts). */
+const SEGMENTED = { appearance: "segmented" as const };
 
 // ── typed values ────────────────────────────────────────────────────────
 
@@ -105,8 +108,13 @@ const muted = (text: string) => ({ text, tone: "muted" as const });
 export const amount = (minor: number, code: string): TypedValue => typed.money(minor, code);
 /** An amount with "+" for money in: "+$20.00", "-$12.50". */
 export const signed = (minor: number, code: string): TypedValue => (minor > 0 ? typed.text(["+", typed.money(minor, code)]) : typed.money(minor, code));
-/** A day ToolBelt writes by the person's region. */
+/** A day ToolBelt writes by the person's region, with its year: "Dec 28, 2026" (US), "28 Dec 2026". */
 export const day = (date: string): TypedValue => typed.date(date.slice(0, 10));
+/**
+ * A day where this year's year is noise (a due day, a register's day under its month, a recent
+ * entry): "Dec 28" ("28 Dec") this year, with the year in another ("Jan 5, 2027"), so it can't be misread.
+ */
+export const nearDay = (date: string, today: string): TypedValue => (date.slice(0, 4) === today.slice(0, 4) ? typed.date(date.slice(0, 10), "day") : day(date));
 /** A money field's value: minor units in the field's currency, or null when empty. */
 export const moneyValue = (minor: number | null | undefined, code: string) => (minor === null || minor === undefined ? null : { minor, currency: code });
 /** Amounts per currency, as one typed text: "$1,200.00", or "$1,200.00 and €90.00" across currencies. */
@@ -132,24 +140,20 @@ function summaryOf(items: (string | TypedValue | (string | TypedValue)[])[]): Ty
 	return typed.text(parts);
 }
 
-/** The first and last day of a Date filter option, as local dates, today being `today`. */
+/** The first and last day of a Date filter option, as local dates, today being `today` (the person's). */
 export function dateRange(option: string, today: string): [string, string] | undefined {
 	const [y, m] = today.split("-").map(Number);
-	const dayOf = (at: Date) => localDate(at.getTime());
-	const daysAgo = (n: number) => {
-		const d = new Date(`${today}T00:00:00`);
-		d.setDate(d.getDate() - n);
-		return dayOf(d);
-	};
+	const first = (year: number, month: number) => `${year}-${String(month).padStart(2, "0")}-01`;
+	const thisMonth = first(y, m);
 	switch (option) {
 		case "this-month":
-			return [dayOf(new Date(y, m - 1, 1)), today];
+			return [thisMonth, today];
 		case "last-month":
-			return [dayOf(new Date(y, m - 2, 1)), dayOf(new Date(y, m - 1, 0))];
+			return [m === 1 ? first(y - 1, 12) : first(y, m - 1), addDays(thisMonth, -1)];
 		case "30d":
-			return [daysAgo(29), today];
+			return [addDays(today, -29), today];
 		case "90d":
-			return [daysAgo(89), today];
+			return [addDays(today, -89), today];
 		case "this-year":
 			return [`${y}-01-01`, today];
 		case "last-year":
@@ -182,6 +186,8 @@ export type Names = {
 	cur: (chart: number) => string;
 	/** The charts' currencies, in the charts' order: amounts across currencies are listed so. */
 	codes: string[];
+	/** Today in the person's time zone, once per render. */
+	today: string;
 };
 export const namesOf = (m: Money, w: World): Names => {
 	const accounts = m.accounts();
@@ -201,6 +207,7 @@ export const namesOf = (m: Money, w: World): Names => {
 		otherCurrency: [],
 		cur: (chart) => codes.get(chart) ?? m.chartCurrency(chart).code,
 		codes: [...new Set(codes.values())],
+		today: m.today(),
 	};
 };
 
@@ -299,7 +306,7 @@ export function visibleTransactions(n: Names, view: Pick<View, "search" | "filte
 	const f = view.filters;
 	const accounts = (f.account ?? []).map(Number);
 	const ledgers = new Set(accounts.map((id) => n.accounts.get(id)?.ledger));
-	const ranges = (f.date ?? []).map((o) => dateRange(o, m.today())).filter((r) => r !== undefined);
+	const ranges = (f.date ?? []).map((o) => dateRange(o, n.today)).filter((r) => r !== undefined);
 	// A group in the Category filter takes the categories in it.
 	const categories = new Set((f.category ?? []).flatMap((id) => [Number(id), ...m.childrenOf(Number(id)).map((c) => c.id)]));
 	const counterparties = new Set((f.counterparty ?? []).map(Number));
@@ -410,7 +417,7 @@ function settlesCard(n: Names, s: Seen, ctx: Context, facts: ReturnType<typeof f
 		title: L.settles,
 		actions: [...(hit ? [ui.action("settle-suggested", undefined, { primary: true })] : []), ui.action("settle-transaction")],
 		children: o
-			? [{ type: "text", text: typed.text([`${L.suggested} ${n.m.obligationTitle(o)}${o.context !== null ? ` (${n.w.name(o.context, o.contextName)})` : ""}: `, amount(n.m.outstanding(o), n.cur(o.chart)), ` ${L.due.toLowerCase()} `, day(o.due), "."]) }]
+			? [{ type: "text", text: typed.text([`${L.suggested} ${n.m.obligationTitle(o)}${o.context !== null ? ` (${n.w.name(o.context, o.contextName)})` : ""}: `, amount(n.m.outstanding(o), n.cur(o.chart)), ` ${L.due.toLowerCase()} `, nearDay(o.due, n.today), "."]) }]
 			: !list.length
 				? [{ type: "text", text: `Paid an invoice or a bill with it? Settle the ${N.obligation} here.`, tone: "muted" }]
 				: [
@@ -420,7 +427,7 @@ function settlesCard(n: Names, s: Seen, ctx: Context, facts: ReturnType<typeof f
 							of: "settles",
 							items: list.map((x) => {
 								const o = n.m.obligation(x.obligation)!;
-								return { id: String(x.id), title: n.m.obligationTitle(o), subtitle: typed.text([`${STATUS_LABELS[n.m.status(o)]} · ${L.due} `, day(o.due)]), meta: amount(x.amount, n.cur(o.chart)), icon: "badge-check", actions: ui.itemActions("settles") };
+								return { id: String(x.id), title: n.m.obligationTitle(o), subtitle: typed.text([`${STATUS_LABELS[n.m.status(o)]} · ${L.due} `, nearDay(o.due, n.today)]), meta: amount(x.amount, n.cur(o.chart)), icon: "badge-check", actions: ui.itemActions("settles") };
 							}),
 							...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-obligation") }),
 						},
@@ -482,6 +489,7 @@ function transactionRow(n: Names, s: Seen, ctx: Context, month: { label: string;
 			fields: {
 				counterparty: { placeholder: L.noCounterparty },
 				amount: { currency: code, ...(facts.split && { description: `The ${N.postings} add up to it.` }) },
+				flow: SEGMENTED,
 				...(!facts.split && { category: { placeholder: L.noCategory } }),
 				...(!facts.split && !facts.portions && { subject: { placeholder: n.w.connected() ? "Nothing in particular" : "World isn't connected" }, context: { placeholder: "None" } }),
 				notes: { markdown: true, placeholder: "What it was, who it was with" },
@@ -498,7 +506,7 @@ function transactionRow(n: Names, s: Seen, ctx: Context, month: { label: string;
 		cells: {
 			counterparty: { text: transactionTitle(n, s), sub: what.text, icon: facts.transfer ? "arrow-left-right" : facts.split ? "split" : s.posting.amount > 0 ? "arrow-down-left" : "receipt", ...(e.counterparty === null && !facts.transfer && { tone: "muted" as const }), ...(marks.length && { marks }) },
 			account: s.account.name,
-			date: day(e.date),
+			date: nearDay(e.date, n.today),
 			amount: { text: signed(s.posting.amount, code), ...(s.posting.amount > 0 && { tone: "success" as const }) },
 			...(running && { balance: { text: amount(running.get(e.id) ?? 0, code), ...((running.get(e.id) ?? 0) < 0 && { tone: "danger" as const }) } }),
 		},
@@ -530,6 +538,16 @@ function transactionRow(n: Names, s: Seen, ctx: Context, month: { label: string;
 
 /** The currency a draft's account books in, else the first chart's. */
 const draftCurrency = (n: Names, account: string) => n.cur(n.accounts.get(Number(account))?.chart ?? [...n.charts.keys()][0] ?? 0);
+/**
+ * A New dialog's money field offers the other charts' currencies beside the amount when the books
+ * are kept in several (with `onAccount`, those with an open account): picking one while the amount
+ * is empty moves the dialog to a chart, or an account, in it (plugin.ts, `inCurrency`). Every amount
+ * stays in its chart's currency.
+ */
+const currencyChoices = (n: Names, code: string, onAccount = false) => {
+	const codes = n.codes.filter((c) => c !== code && (!onAccount || [...n.accounts.values()].some((a) => !a.archived && n.cur(a.chart) === c)));
+	return codes.length ? { currencies: codes } : {};
+};
 
 function transactionDialog(d: TransactionDraft, n: Names) {
 	const code = draftCurrency(n, d.account);
@@ -544,7 +562,8 @@ function transactionDialog(d: TransactionDraft, n: Names) {
 			values: { counterparty: d.counterparty, amount: moneyValue(d.amount, code), flow: d.flow, category: d.category, date: d.date, account: d.account, subject: d.subject, context: d.context, cleared: d.cleared, notes: d.notes },
 				fields: {
 					counterparty: { placeholder: `Choose or type a ${N.counterparty}…`, autofocus: true },
-					amount: { currency: code },
+					amount: { currency: code, ...currencyChoices(n, code, true) },
+					flow: SEGMENTED,
 					category: { placeholder: L.noCategory },
 					subject: { placeholder: n.w.connected() ? "Nothing in particular" : "World isn't connected" },
 					context: { placeholder: "None", description: L.contextHint },
@@ -566,7 +585,7 @@ function transferDialog(d: TransferDraft, n: Names) {
 	return ui.dialog("transfer-new", {
 		submit: { label: L.save, ...(why && { disabled: true }) },
 		...(why ? { description: why } : cross && { description: `Between ${chartName(n, from.chart)} and ${chartName(n, to.chart)}: each books it as Between charts. Change that in its drawer (a salary: Salaries and Salary).` }),
-		children: [...(why ? [] : errorText(d.error)), ui.form("transfer-draft", { values: { from: d.from, to: d.to, amount: moneyValue(d.amount, draftCurrency(n, d.from)), date: d.date, notes: d.notes }, fields: { amount: { currency: draftCurrency(n, d.from), autofocus: true }, notes: { markdown: true } } })],
+		children: [...(why ? [] : errorText(d.error)), ui.form("transfer-draft", { values: { from: d.from, to: d.to, amount: moneyValue(d.amount, draftCurrency(n, d.from)), date: d.date, notes: d.notes }, fields: { amount: { currency: draftCurrency(n, d.from), ...currencyChoices(n, draftCurrency(n, d.from), true), autofocus: true }, notes: { markdown: true } } })],
 	});
 }
 
@@ -724,12 +743,12 @@ export function transactionsPage(n: Names, view: View, ctx: Context, draft: Draf
 		for (const e of all) for (const k of new Set(keys(e))) if (k !== null) counts.set(String(k), (counts.get(String(k)) ?? 0) + 1);
 		return Object.fromEntries([...counts].map(([k, v]) => [k, { count: v }]));
 	};
-	const today = m.today();
+	const today = n.today;
 	const dateCounts = Object.fromEntries(DATE_RANGES.map((r) => [r.value, { count: all.filter((e) => { const [a, b] = dateRange(r.value, today)!; return e.date >= a && e.date <= b; }).length }]));
 	const filtered = !!view.search.trim() || Object.values(view.filters).some((v) => v.length);
 	const unclassifiedCount = all.filter((e) => m.unclassifiedIn(e, n.portions)).length;
 	// Each month's net, in its header's Amount column, when the month is in one currency.
-	const monthOf = new Map([...months].map(([k, totals]) => [k, { label: monthWords(`${k}-01`), ...(totals.size === 1 && { net: signed([...totals.values()][0], [...totals.keys()][0]) }) }]));
+	const monthOf = new Map([...months].map(([k, totals]) => [k, { label: monthText(`${k}-01`, true), ...(totals.size === 1 && { net: signed([...totals.values()][0], [...totals.keys()][0]) }) }]));
 	return {
 		type: "page",
 		search: { placeholder: `Search ${N.entries}` },
@@ -749,8 +768,9 @@ export function transactionsPage(n: Names, view: View, ctx: Context, draft: Draf
 				columns: [
 					// On a narrow screen the account goes first, then the running balance, then the date: the amount stays.
 					{ key: "counterparty", title: L.counterparty, grow: true, minWidth: 150 },
-					{ key: "account", title: L.account, width: 150, optional: true, priority: 10 },
-					{ key: "date", title: L.date, width: 108, priority: 5 },
+					{ key: "account", title: L.account, width: 170, optional: true, priority: 10 },
+					// On a phone the date joins the line under the title ("Date Dec 28").
+					{ key: "date", title: L.date, width: 104, priority: 5, fold: true },
 					{ key: "amount", title: L.amount, align: "right", width: 136, priority: 1 },
 					...(running ? [{ key: "balance", title: L.balance, align: "right" as const, width: 136, optional: true, priority: 7 }] : []),
 				],
@@ -785,7 +805,7 @@ function recentCard(n: Names, list: Seen[], ctx: Context, title: string, empty: 
 						id: "recent",
 						items: shown.map((s) => {
 							const what = whatFor(n, s);
-							return { id: String(s.entry.id), title: transactionTitle(n, s), subtitle: typed.text([day(s.entry.date), ` · ${what.text}`]), meta: signed(s.posting.amount, n.cur(s.account.chart)), icon: n.m.shape(s.entry, n.byLedger) === "transfer" ? "arrow-left-right" : s.posting.amount > 0 ? "arrow-down-left" : "receipt" };
+							return { id: String(s.entry.id), title: transactionTitle(n, s), subtitle: typed.text([nearDay(s.entry.date, n.today), ` · ${what.text}`]), meta: signed(s.posting.amount, n.cur(s.account.chart)), icon: n.m.shape(s.entry, n.byLedger) === "transfer" ? "arrow-left-right" : s.posting.amount > 0 ? "arrow-down-left" : "receipt" };
 						}),
 						...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-transaction") }),
 					},
@@ -844,7 +864,7 @@ function accountDialog(d: AccountDraft, n: Names) {
 			...errorText(d.error),
 			ui.form("account-draft", {
 				values: { name: d.name, kind: d.kind, chart: d.chart, opening: moneyValue(d.opening, code), opened: d.opened, arrangement: d.arrangement, notes: d.notes },
-				fields: { name: { placeholder: "Everyday checking, Visa card, Wallet…", autofocus: true }, chart: { description: `Its amounts are in the ${N.chart}'s currency (${code}).` }, opening: { currency: code, description: "What was in it on the day you start; negative for what is owed." }, arrangement: { placeholder: "None" }, notes: { markdown: true } },
+				fields: { name: { placeholder: "Everyday checking, Visa card, Wallet…", autofocus: true }, chart: { description: `Its amounts are in ${code}, the currency of its ${N.chart}.` }, opening: { currency: code, ...currencyChoices(n, code), description: "What was in it on the day you start; negative for what is owed." }, arrangement: { placeholder: "None" }, notes: { markdown: true } },
 			}),
 		],
 	});
@@ -910,7 +930,7 @@ function obligationsCard(n: Names, list: Obligation[], ctx: Context): Node {
 					{
 						type: "list",
 						id: "obligations",
-						items: list.map((o) => ({ id: String(o.id), title: o.reference || DIRECTION_LABELS[n.m.direction(o)], subtitle: typed.text([`${STATUS_LABELS[n.m.status(o)]} · ${L.due} `, day(o.due)]), meta: amount(n.m.outstanding(o), n.cur(o.chart)), icon: n.m.direction(o) === "receivable" ? "arrow-down-left" : "arrow-up-right" })),
+						items: list.map((o) => ({ id: String(o.id), title: o.reference || DIRECTION_LABELS[n.m.direction(o)], subtitle: typed.text([`${STATUS_LABELS[n.m.status(o)]} · ${L.due} `, nearDay(o.due, n.today)]), meta: amount(n.m.outstanding(o), n.cur(o.chart)), icon: n.m.direction(o) === "receivable" ? "arrow-down-left" : "arrow-up-right" })),
 						...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-obligation") }),
 					},
 				],
@@ -925,7 +945,7 @@ function counterpartyRow(n: Names, p: Counterparty, ctx: Context, entries: Entry
 			name: { text: p.name, icon: subject ? "user" : "store", sub: p.ledger !== null ? (n.labels.get(p.ledger) ?? L.noDefault) : L.noDefault },
 			subject: subject || null,
 			count: entries.length,
-			last: entries[0] ? day(entries[0].date) : null,
+			last: entries[0] ? nearDay(entries[0].date, n.today) : null,
 		},
 		pane: [
 			ui.form("counterparty", {
@@ -965,7 +985,7 @@ export function counterpartiesPage(n: Names, view: View, ctx: Context, draft: Dr
 					{ key: "name", title: L.counterparty, grow: true, minWidth: 160 },
 					...(linked ? [{ key: "subject", title: L.worldThing, width: 160, optional: true, priority: 9 }] : []),
 					{ key: "count", title: N.Entries, align: "right", width: 128, optional: true, priority: 7 },
-					{ key: "last", title: L.lastUsed, width: 116, priority: 5 },
+					{ key: "last", title: L.lastUsed, width: 116, priority: 5, fold: true },
 				],
 				actions: ui.rowActions("counterparties"),
 				rows: shown.map((p) => counterpartyRow(n, p, ctx, byCounterparty.get(p.id) ?? [])),
@@ -1018,14 +1038,14 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 		facts,
 		cells: {
 			title: {
-				text: m.obligationTitle(o),
+				text: periodTitle(m.obligationTitle(o), occurrenceDate(o), n.today),
 				// Which way and how soon first: on a phone the Due column gives way, and this line stays.
-				sub: [DIRECTION_LABELS[direction], ...(owed ? [dueWords(o.due, m.today())] : []), ...(o.context !== null ? [n.w.name(o.context, o.contextName)] : []), ...(n.charts.size > 1 ? [chartName(n, o.chart)] : [])].join(" · "),
+				sub: [DIRECTION_LABELS[direction], ...(owed ? [dueWords(o.due, n.today)] : []), ...(o.context !== null ? [n.w.name(o.context, o.contextName)] : []), ...(n.charts.size > 1 ? [chartName(n, o.chart)] : [])].join(" · "),
 				icon: direction === "receivable" ? "arrow-down-left" : "arrow-up-right",
 				...(o.void && { tone: "muted" as const }),
 				...(o.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }),
 			},
-			due: { text: day(o.due), ...(status === "overdue" && { tone: "danger" as const }) },
+			due: { text: nearDay(o.due, n.today), ...(status === "overdue" && { tone: "danger" as const }) },
 			amount: amount(o.amount, code),
 			outstanding: { text: amount(outstanding, code), ...(outstanding === 0 ? { tone: "muted" as const } : status === "overdue" && { tone: "danger" as const }) },
 			status: { text: STATUS_LABELS[status], ...(STATUS_TONES[status] && { tone: STATUS_TONES[status] }) },
@@ -1035,12 +1055,12 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 				appearance: "inline",
 				facts,
 				values: { direction, chart: String(o.chart), counterparty: counterparty?.name ?? "", reference: o.reference, amount: moneyValue(o.amount, code), due: o.due, context: idText(o.context), notes: o.notes },
-				fields: { reference: { placeholder: "INV-2231, December rent" }, amount: { currency: code }, context: { placeholder: n.w.connected() ? "None" : o.context !== null ? n.w.name(o.context, o.contextName) : "World isn't connected" }, notes: { markdown: true } },
+				fields: { direction: SEGMENTED, reference: { placeholder: "INV-2231, December rent" }, amount: { currency: code }, context: { placeholder: n.w.connected() ? "None" : o.context !== null ? n.w.name(o.context, o.contextName) : "World isn't connected" }, notes: { markdown: true } },
 			}),
 			{
 				type: "stats",
 				items: [
-					{ label: L.outstanding, value: amount(outstanding, code), ...(owed && { hint: dueWords(o.due, m.today()) }), ...(status === "overdue" && { tone: "danger" as const }) },
+					{ label: L.outstanding, value: amount(outstanding, code), ...(owed && { hint: dueWords(o.due, n.today) }), ...(status === "overdue" && { tone: "danger" as const }) },
 					{ label: N.Settlements, value: amount(settledSum, code), ...(settlements.length && { hint: plural(settlements.length, "payment") }) },
 					// Three figures don't fit a narrow drawer: adjustments only when there are any.
 					...(adjustments.length ? [{ label: N.Adjustments, value: signed(adjustments.reduce((t, a) => t + a.amount, 0), code) }] : []),
@@ -1061,7 +1081,7 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 									const e = m.entry(s.entry)!;
 									const p = e.postings.find((x) => x.key === s.posting);
 									const account = p ? n.byLedger.get(p.ledger) : undefined;
-									return { id: String(s.id), title: e.counterparty !== null ? (n.counterparties.get(e.counterparty)?.name ?? L.noCounterparty) : L.noCounterparty, subtitle: typed.text([day(e.date), ` · ${account?.name ?? "—"}`]), meta: amount(s.amount, code), icon: "badge-check", actions: ui.itemActions("settlements") };
+									return { id: String(s.id), title: e.counterparty !== null ? (n.counterparties.get(e.counterparty)?.name ?? L.noCounterparty) : L.noCounterparty, subtitle: typed.text([nearDay(e.date, n.today), ` · ${account?.name ?? "—"}`]), meta: amount(s.amount, code), icon: "badge-check", actions: ui.itemActions("settlements") };
 								}),
 								...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-transaction") }),
 							},
@@ -1073,7 +1093,7 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 				actions: [ui.action("add-adjustment")],
 				children: !adjustments.length
 					? [{ type: "text", text: "A credit or a late fee changes what it claims.", tone: "muted" }]
-					: [{ type: "list", id: "adjustments", of: "adjustments", items: adjustments.map((a) => ({ id: String(a.id), title: a.reason.split("\n")[0] || (a.amount < 0 ? "Credit" : "Fee"), subtitle: day(a.date), meta: signed(a.amount, code), icon: a.amount < 0 ? "minus" : "plus", actions: ui.itemActions("adjustments") })) }],
+					: [{ type: "list", id: "adjustments", of: "adjustments", items: adjustments.map((a) => ({ id: String(a.id), title: a.reason.split("\n")[0] || (a.amount < 0 ? "Credit" : "Fee"), subtitle: nearDay(a.date, n.today), meta: signed(a.amount, code), icon: a.amount < 0 ? "minus" : "plus", actions: ui.itemActions("adjustments") })) }],
 			},
 			documentsCard(m, m.documentsOf({ obligation: o.id }), N.Documents, "documents", "add-document", "Link the invoice where it is: Money never copies it."),
 			...history(ctx, o.id, o.created),
@@ -1089,7 +1109,7 @@ function obligationDialog(d: ObligationDraft, n: Names) {
 			...errorText(d.error),
 			ui.form("obligation-draft", {
 				values: { direction: d.direction, chart: d.chart, counterparty: d.counterparty, reference: d.reference, amount: moneyValue(d.amount, code), due: d.due, context: d.context, notes: d.notes },
-				fields: { counterparty: { placeholder: `Choose or type a ${N.counterparty}…`, autofocus: true }, reference: { placeholder: "INV-2231, December rent" }, amount: { currency: code }, context: { placeholder: "None", description: L.contextHint }, notes: { markdown: true } },
+				fields: { direction: SEGMENTED, counterparty: { placeholder: `Choose or type a ${N.counterparty}…`, autofocus: true }, reference: { placeholder: "INV-2231, December rent" }, amount: { currency: code, ...currencyChoices(n, code) }, context: { placeholder: "None", description: L.contextHint }, notes: { markdown: true } },
 			}),
 		],
 	});
@@ -1132,6 +1152,22 @@ export function expectedTitle(n: Names, e: Expected): string {
 	const party = e.parties.length ? n.w.name(e.parties[0].id, e.parties[0].name) : L.nobody;
 	return `${party} · ${e.reference}`;
 }
+/**
+ * A title ending in a schedule period's kept name ("Rent, Jan 2027", "Cleaning, Jan 5, 2027";
+ * schedules.ts) shown with the period typed: the month as `month`, a day by the person's region.
+ * Any other title (one the person retitled) stays as it is.
+ */
+export function periodTitle(title: string, date: string | null | undefined, today: string): string | TypedValue {
+	if (!date) return title;
+	for (const [kept, shown] of [
+		[monthText(date), typed.date(date, "month")],
+		[keptDay(date), nearDay(date, today)],
+	] as const)
+		if (title.endsWith(`, ${kept}`)) return typed.text([title.slice(0, -kept.length), shown]);
+	return title;
+}
+/** The date of the schedule occurrence an obligation was incurred from (`world:<term>:<date>`). */
+const occurrenceDate = (o: Obligation) => o.occurrence?.match(/:(\d{4}-\d{2}-\d{2})$/)?.[1];
 
 /** An expected flow, in the Monetary obligations table's last group: read only, not owed yet. */
 function expectedRow(n: Names, e: Expected): Row {
@@ -1145,12 +1181,12 @@ function expectedRow(n: Names, e: Expected): Row {
 		facts,
 		cells: {
 			title: {
-				text: expectedTitle(n, e),
-				sub: [DIRECTION_LABELS[e.direction], dueWords(e.date, n.m.today()), arrangement, ...(n.charts.size > 1 ? [chartName(n, e.chart)] : [])].join(" · "),
+				text: periodTitle(expectedTitle(n, e), e.date, n.today),
+				sub: [DIRECTION_LABELS[e.direction], dueWords(e.date, n.today), arrangement, ...(n.charts.size > 1 ? [chartName(n, e.chart)] : [])].join(" · "),
 				icon: e.direction === "receivable" ? "arrow-down-left" : "arrow-up-right",
 				...(e.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }),
 			},
-			due: day(e.date),
+			due: nearDay(e.date, n.today),
 			amount: value ?? muted("—"),
 			// Nothing is owed yet: the amount it will claim, quiet, so a phone (which keeps this column) still shows it.
 			outstanding: value === null ? muted("—") : { text: value, tone: "muted" as const },
@@ -1161,7 +1197,7 @@ function expectedRow(n: Names, e: Expected): Row {
 				type: "stats",
 				items: [
 					{ label: e.estimate ? L.estimate : L.amount, value: e.amount === null ? "—" : amount(e.amount, code), hint: DIRECTION_LABELS[e.direction] },
-					{ label: L.due, value: day(e.date), hint: dueWords(e.date, n.m.today()) },
+					{ label: L.due, value: nearDay(e.date, n.today), hint: dueWords(e.date, n.today) },
 				],
 			},
 			{
@@ -1186,7 +1222,7 @@ function expectedRow(n: Names, e: Expected): Row {
 
 export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft | undefined): Node {
 	const { m } = n;
-	const today = m.today();
+	const today = n.today;
 	const all = m.obligations();
 	const statuses = view.filters.status ?? [];
 	const directions = view.filters.direction ?? [];
@@ -1363,7 +1399,7 @@ function ledgerDialog(n: Names, d: LedgerDraft) {
 			ui.form("ledger-draft", {
 				facts,
 				values: { ...(!editing && { chart: d.chart }), name: d.name, ...(!d.fixed && { type: d.type, parent: d.parent }) },
-				fields: { name: { placeholder: "Groceries, Childcare, Bonus…", autofocus: true }, ...(!d.fixed && { parent: { placeholder: "None: top level", description: `A parent account holds ${N.ledgers} of its type, one level deep.` } }) },
+				fields: { name: { placeholder: "Groceries, Childcare, Bonus…", autofocus: true }, ...(!d.fixed && { type: SEGMENTED }), ...(!d.fixed && { parent: { placeholder: "None: top level", description: `A parent account holds ${N.ledgers} of its type, one level deep.` } }) },
 			}),
 		],
 	});
@@ -1409,7 +1445,7 @@ export function settingsPage(n: Names, draft: Draft | undefined): Node {
 						columns: [
 							{ key: "name", title: L.chart, grow: true, minWidth: 140 },
 							{ key: "entity", title: L.entity, width: 170, optional: true, priority: 8 },
-							{ key: "currency", title: L.currency, width: 110, optional: true, priority: 6 },
+							{ key: "currency", title: L.currency, width: 110, optional: true, priority: 6, fold: true },
 							{ key: "count", title: N.Accounts, align: "right", width: 140, optional: true, priority: 9 },
 						],
 						actions: ui.rowActions("charts"),

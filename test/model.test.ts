@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { BETWEEN_CURRENCIES, checkPath, currencies, currency, DEFAULT_CATEGORIES, DEFAULT_PREFERENCES, dateText, dayWords, Money, moneyText, monthWords, periodWords, rescale, unclassified, type Entry, type Preferences } from "../src/model";
+import { BETWEEN_CURRENCIES, checkPath, currencies, currency, DEFAULT_CATEGORIES, DEFAULT_PREFERENCES, dateText, keptDay, Money, moneyText, monthText, rescale, todayIn, unclassified, type Entry, type Preferences } from "../src/model";
 import { Store } from "../src/store";
 
 let dir: string;
@@ -47,9 +47,23 @@ test("amounts are written the way the person's region writes numbers; the curren
 test("dates are written in the person's region's order; kept text (a schedule's reference) has one form", () => {
 	expect(dateText("2027-03-03", DEFAULT_PREFERENCES)).toBe("Mar 3, 2027");
 	expect(dateText("2027-03-03", GERMANY)).toBe("3 Mar 2027");
-	expect(monthWords("2026-12-01")).toBe("December 2026");
-	expect(periodWords("2027-01-01")).toBe("Jan 2027");
-	expect(dayWords("2027-01-05")).toBe("Jan 5, 2027");
+	expect(monthText("2026-12-01", true)).toBe("December 2026");
+	expect(monthText("2027-01-01")).toBe("Jan 2027");
+	expect(keptDay("2027-01-05")).toBe("Jan 5, 2027");
+});
+
+test("today is the person's, in their time zone, not the Mac's", () => {
+	// 2026-12-21 03:30 UTC: still the 20th in Los Angeles, already the 21st in Berlin.
+	const at = Date.UTC(2026, 11, 21, 3, 30);
+	expect(todayIn({ ...DEFAULT_PREFERENCES, timeZone: "America/Los_Angeles" }, at)).toBe("2026-12-20");
+	expect(todayIn({ ...DEFAULT_PREFERENCES, timeZone: "Europe/Berlin" }, at)).toBe("2026-12-21");
+	const m = new Money(new Store(":memory:"), () => at, () => "", () => ({ ...DEFAULT_PREFERENCES, timeZone: "America/Los_Angeles" }));
+	expect(m.today()).toBe("2026-12-20");
+	// An obligation due on the 20th is overdue in Berlin, not yet in Los Angeles.
+	const o = m.addObligation({ chart: m.charts()[0].id, creditor: { kind: "counterparty", id: m.addCounterparty({ name: "Landlord" }).id }, debtor: { kind: "entity" }, amount: 1_000, due: "2026-12-20" });
+	expect(m.status(o)).toBe("open");
+	const berlin = new Money(m.store, () => at, () => "", () => ({ ...DEFAULT_PREFERENCES, timeZone: "Europe/Berlin" }));
+	expect(berlin.status(berlin.obligation(o.id)!)).toBe("overdue");
 });
 
 test("currencies come from ToolBelt's list, by ISO code in any case", () => {

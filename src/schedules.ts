@@ -7,7 +7,7 @@
 // creditor role on the occurrence's date (LifeOR2 §12.1); model.ts keeps them as expected flows
 // and, once due, monetary obligations. Pure functions: World's answer in, occurrences out.
 import { isRecurrence, occurrences as ruleDates, type Recurrence } from "@toolbelt/sdk";
-import { addDays, dayWords, periodWords } from "./amounts";
+import { addDays, keptDay, monthText } from "./amounts";
 
 /** The type of term Money reads. */
 export const SCHEDULE = "commitment-schedule";
@@ -142,7 +142,7 @@ function datesIn(f: ScheduleFields, lo: string, hi: string): string[] {
  */
 function periodName(f: ScheduleFields, date: string): string {
 	if (f.recurrence === null) return "";
-	return f.recurrence.freq === "monthly" || f.recurrence.freq === "yearly" ? periodWords(date) : dayWords(date);
+	return f.recurrence.freq === "monthly" || f.recurrence.freq === "yearly" ? monthText(date) : keptDay(date);
 }
 
 /**

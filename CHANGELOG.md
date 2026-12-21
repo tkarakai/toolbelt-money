@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- Built on SDK 0.39.0. In or out (New journal entry and a journal entry's drawer), Receivable or payable (New monetary obligation and its drawer) and a ledger account's Income or expense are segmented controls that ←/→ move through; ToolBelt 0.49 still shows a dropdown. The keyboard flow stays: N, type the counterparty (Return picks it), Tab through Amount, In or out and Ledger account, and Return in a one-line field saves (ToolBelt 0.50.0).
+- Dates leave out the year when it's this year's: the register's Date and Due read "Dec 28" ("28 Dec" in Germany), as do Last used, the Settles card and lists in drawers; another year's keep it ("Jan 5, 2027"). Periods in expected flows' and scheduled obligations' titles ("Rent, Jan 2027") are typed months.
+- On a phone the register's Date and counterparties' Last used join the line under the title instead of disappearing (ToolBelt 0.50.0). Monetary obligations keep saying how soon each is due there ("67 days overdue").
+- Today is the one in your time zone from ToolBelt's Language & region, not the Mac's: overdue, Next 7 days, "In 5 days", the Date filter, expected flows coming due and the latest day an entry may have all count from it, and midnight follows a change of time zone.
+- With charts of accounts in several currencies, the New dialogs offer the other currencies beside an empty amount: picking one moves New journal entry and Transfer to the financial account last used in it, and New monetary obligation and New financial account to a chart of accounts in it. Where the chart of accounts fixes the currency, another one is refused in words.
+- The Financial account column is wide enough for "Studio current account".
 
 ## 0.1.1 — 2026-12-21
 - New journal entry and Transfer offer only open financial accounts; an archived one is refused in words, while an entry already on one still shows it. Choosing one account for both From and To says so and keeps Save disabled.
