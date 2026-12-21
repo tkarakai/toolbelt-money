@@ -558,15 +558,15 @@ function transactionDialog(d: TransactionDraft, n: Names) {
 function transferDialog(d: TransferDraft, n: Names) {
 	const from = n.accounts.get(Number(d.from));
 	const to = n.accounts.get(Number(d.to));
+	const same = !!from && from.id === to?.id;
 	const cross = from && to && from.chart !== to.chart;
 	const otherCurrency = from && to && n.cur(from.chart) !== n.cur(to.chart);
+	// One account on both sides, or two currencies: the description says why, once; Save waits for a pair it can move.
+	const why = same ? L.sameAccount(from.name) : otherCurrency ? `${from.name} is in ${n.cur(from.chart)}, ${to.name} in ${n.cur(to.chart)}: moving money between currencies comes later.` : undefined;
 	return ui.dialog("transfer-new", {
-		// Between currencies the description says why, once; Save waits for a pair it can move.
-		submit: { label: L.save, ...(otherCurrency && { disabled: true }) },
-		...(otherCurrency
-			? { description: `${from.name} is in ${n.cur(from.chart)}, ${to.name} in ${n.cur(to.chart)}: moving money between currencies comes later.` }
-			: cross && { description: `Between ${chartName(n, from.chart)} and ${chartName(n, to.chart)}: each books it as Between charts. Change that in its drawer (a salary: Salaries and Salary).` }),
-		children: [...(otherCurrency ? [] : errorText(d.error)), ui.form("transfer-draft", { values: { from: d.from, to: d.to, amount: moneyValue(d.amount, draftCurrency(n, d.from)), date: d.date, notes: d.notes }, fields: { amount: { currency: draftCurrency(n, d.from), autofocus: true }, notes: { markdown: true } } })],
+		submit: { label: L.save, ...(why && { disabled: true }) },
+		...(why ? { description: why } : cross && { description: `Between ${chartName(n, from.chart)} and ${chartName(n, to.chart)}: each books it as Between charts. Change that in its drawer (a salary: Salaries and Salary).` }),
+		children: [...(why ? [] : errorText(d.error)), ui.form("transfer-draft", { values: { from: d.from, to: d.to, amount: moneyValue(d.amount, draftCurrency(n, d.from)), date: d.date, notes: d.notes }, fields: { amount: { currency: draftCurrency(n, d.from), autofocus: true }, notes: { markdown: true } } })],
 	});
 }
 
@@ -1123,9 +1123,13 @@ function adjustmentDialog(d: AdjustmentDraft, n: Names) {
 	});
 }
 
-/** An expected flow's title, as an obligation's reads: its other party, then the reference ("Jordan Lee & Priya Shah · Rent, Jan 2027"). */
+/**
+ * An expected flow's title, as the obligation it becomes reads: the party who becomes its
+ * counterparty (the first in the other role), then the reference ("Jordan Lee · Rent, Jan 2027").
+ * Anyone else in that role is named in its drawer, so a narrow screen still shows the reference.
+ */
 export function expectedTitle(n: Names, e: Expected): string {
-	const party = e.parties.length ? e.parties.map((p) => n.w.name(p.id, p.name)).join(" & ") : L.nobody;
+	const party = e.parties.length ? n.w.name(e.parties[0].id, e.parties[0].name) : L.nobody;
 	return `${party} · ${e.reference}`;
 }
 
@@ -1322,7 +1326,8 @@ function ledgerRow(n: Names, l: Ledger, used: number, siblings: Ledger[]): Row {
 function chartDialog(n: Names, d: ChartDraft) {
 	const editing = d.id !== undefined ? n.m.chart(d.id) : undefined;
 	const locked = !!editing && n.m.currencyFixed(editing.id);
-	const facts = { ...(locked && { locked: true }) };
+	// A reporting entity chosen from World brings its name: the name field is for one that isn't there.
+	const facts = { ...(locked && { locked: true }), ...(d.entity && { worldEntity: true }) };
 	return ui.dialog("chart", {
 		values: { title: editing ? L.editChartTitle.replace("{name}", editing.name) : L.newChartTitle },
 		facts,
@@ -1334,11 +1339,11 @@ function chartDialog(n: Names, d: ChartDraft) {
 			...errorText(d.error),
 			ui.form("chart-draft", {
 				facts,
-				values: { name: d.name, entity: d.entity, entityName: d.entityName, ...(!locked && { currency: d.currency }) },
+				values: { name: d.name, entity: d.entity, ...(!d.entity && { entityName: d.entityName }), ...(!locked && { currency: d.currency }) },
 				fields: {
-					name: { placeholder: "Acme Ltd", autofocus: true },
-					entity: { placeholder: n.w.connected() ? "Choose from World…" : "World isn't connected" },
-					entityName: { placeholder: "Acme Ltd", description: "Shown when World isn't there." },
+					name: { placeholder: "Acme Ltd", autofocus: true, description: "What Money calls these books." },
+					entity: { placeholder: n.w.connected() ? "Choose from World…" : "World isn't connected", description: "Whose books these are: you, or a company." },
+					...(!d.entity && { entityName: { placeholder: "Acme Ltd", description: n.w.connected() ? "Whose books, if they aren't in World." : "Whose books these are, by name." } }),
 					...(!locked && { currency: { placeholder: "USD, EUR, GBP…", description: `Every amount in its books. Fixed once it has ${N.entries}.` } }),
 				},
 			}),

@@ -13,6 +13,7 @@ in one currency.
 | --- | --- |
 | `src/index.ts` | The entry: `definePlugin(moneyPlugin())`. |
 | `src/plugin.ts` | The plugin: lifecycle, events, drawer fields, reverts, the dialogs' drafts, World's service, opening files, the sandbox sample. |
+| `src/preview.ts` | What an agent's change would do (approval previews), as a summary in Money's words; it reads and changes nothing. |
 | `src/declared.ts` | Everything the screens offer, declared once (`declarePlugin`): agents' map and the screens' builders. |
 | `src/ui.ts` | How the screens look: tables, drawers, dialogs; search, filters and date ranges. |
 | `src/labels.ts` | Every word the screens show for a concept, a field, a column or an action, in one place. |
@@ -139,7 +140,8 @@ and a split are signed; a transfer's, an obligation's and a settlement's amount 
 ### Charts and ledger accounts
 
 A **chart** is `{ name, entity, entityName, currency, order }`: the books of one reporting entity. `entity`
-is a World thing's id or null; `entityName` is its name without World. Names are unique; one
+is a World thing's id or null; `entityName` is its name: World's, kept for when World isn't there, or
+the one typed for an entity that isn't in World. Names are unique; one
 chart per entity. A new Money makes the person's chart, "Personal" for "Me", once; when World
 first answers, it takes World's `self` thing as its entity (`meta.self-linked`), unless another
 chart has it. The last chart and a used one (with accounts, entries or obligations) can't be
@@ -284,6 +286,14 @@ nearest amount, wins. The person confirms it (Settle it); nothing is settled on 
 in that chart to the context (the arrangement) and its subject (a schedule's subject thing, else
 the first World lists for the arrangement), only while that posting is wholly unclassified. A
 reviewed attribution is never changed.
+
+**Reverting settlements.** Settling (Settle it, either Settle dialog's Save) and Remove are
+revertible. A settlement's record says how to put it back (`SettlementRevert`): `unsettle` (the
+settlement it made goes, refused once it was removed) or `settle` (the one it removed comes back,
+refused in the model's words when the money or what's owed no longer allow it); the attribution a
+settlement set carries `attribution` (the portions before and after), refused once someone changed
+it since. A revert records the opposite, so it reverts too. Reverting doesn't undo a suggestion's
+match: Settle it offers it again.
 
 ### Schedules, expected flows and obligations
 
@@ -476,7 +486,10 @@ financial account first" without accounts, else what N and T do.
   Subject and Context (with World, or when set), Cleared, Notes; ⌘↵ saves. Transfer (T): From,
   To, Amount (focused), Date, Notes; across charts the books' counter-accounts are set in its
   drawer, and between currencies the dialog's description says it can't and Save is disabled (an
-  agent's Save is refused with the same words).
+  agent's Save is refused with the same words). Both dialogs offer only open financial accounts
+  (`open-accounts`; an archived one is refused in words); a drawer's Financial account, From and To
+  list every account (`accounts`), so an entry on an archived one still names it. From and To set
+  to one account: the description says "From and To are both …" and Save is disabled.
 - The drawer: the `transaction` form (Ledger account only for one income or expense posting;
   Subject, Context and Classified also need one portion, and World or a link already made), or for
   a transfer the `transfer` form and **Other side**. Then **Postings** (Add posting, Split
@@ -509,7 +522,8 @@ Settled, Overdue in red, Void; an estimate's dashed mark), grouped by urgency (O
 days, Later), soonest due first; a group's outstanding is in its header only when its rows all go
 one way (money owed to the person and money they owe are never added). After Later comes **Expected
 flows · next 90 days**: the expected flows still to come, soonest first, as rows of the same table
-with the fact `expected`, titled the same way ("Jordan Lee & Priya Shah · Rent, Jan 2027"; an
+with the fact `expected`, titled the same way, by the party who becomes the obligation's
+counterparty ("Jordan Lee · Rent, Jan 2027"; anyone else in that role is in its drawer; an
 estimate has a dashed mark), with direction, how soon, the arrangement and chart under it, Amount
 and Outstanding the predicted amount (Outstanding muted: nothing is owed yet) and Status
 "Expected". They offer no action and no editable field; each drawer gives its amount and day, the
@@ -530,8 +544,9 @@ Remove and Open), **Adjustments** (Add adjustment: signed amount, day, reason; e
 
 **Settings** (`screen:settings`, `role: "settings"`): the **Charts of accounts** card (table
 `charts`: Chart of accounts, Reporting entity, Currency (its name under it, a lock once fixed),
-Financial accounts; Edit, Move up and down, Delete; New chart of accounts: Name, Reporting entity
-from World, Name without World, Currency, which the dialog leaves out once it is fixed) and the **Ledger
+Financial accounts; Edit, Move up and down, Delete; New chart of accounts: Name ("What Money calls
+these books"), Reporting entity from World, Entity's name (only while no entity is chosen from
+World: whose books, by name), Currency, which the dialog leaves out once it is fixed) and the **Ledger
 accounts** card (table `ledgers`, grouped by chart and type: Ledger account, Parent account, Used;
 Edit, Move up and down among siblings, Delete (at once when unused, else `ledger-delete`, which
 asks where its postings go); New ledger account: Chart of accounts, Name, Type, Parent account).
@@ -549,7 +564,8 @@ fictional, once.
 The manifest declares `agent.access: "act"`. `declared.ts` is the map agents read and the
 screens' only source of actions and forms; ToolBelt refuses a render that doesn't match it.
 Opening a dialog is `view`; its Save is the one change. Fields are set in drawers (`write` forms).
-Vocabularies: `accounts`, `charts`, `categories` (income and expense ledger accounts) and
+Vocabularies: `accounts` (all, archived too: drawers), `open-accounts` (not archived: the New
+journal entry and Transfer dialogs), `charts`, `categories` (income and expense ledger accounts) and
 `category-groups` (their possible parents), by id, labeled as above, `split-targets` (those and
 "Financial account: Name"), `booked` (each chart's Between charts and
 categories), `counterparties` (by id, for filters) and `counterparty-names` (by name, for free-form
@@ -562,6 +578,15 @@ row and item. Deletes and removals are `destructive` and always ask (removing a 
 merges it into another, is `write`); Settle it (`settle-suggested`, a transaction's drawer while
 `suggested`) is `write`; Upcoming's rows have no actions; Open and Show in Finder are `external`. Following links
 between screens (`open-transaction`, `open-obligation`) is the person's only.
+
+**Approval previews** (`preview: true`, `onPreview` → `src/preview.ts`): New journal entry's and
+Transfer's Save, Settle it and both Settle dialogs' Save, Remove settlement, Void, Restore and both
+Deletes answer a summary the approval draws: the verb, the record (an obligation by its title, an
+entry by its counterparty or transfer), its facts on chips (amount, account, date, ledger account;
+an obligation's outstanding, original amount and due day), what it adds or sets ("Settled with:
+$2,000.00 of the Dec 2, 2026 payment into Everyday checking", "Status: Overdue → Void") and one
+closing line (what stays outstanding, the attribution a settlement sets, what a delete takes with
+it, a new counterparty). A draft or row Money would refuse is unavailable with Money's reason.
 
 ## Tests
 

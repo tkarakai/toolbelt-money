@@ -128,6 +128,8 @@ export const L = {
 	classified: "Classified",
 	from: "From",
 	to: "To",
+	/** The Transfer dialog, when From and To are one account. */
+	sameAccount: (name: string) => `From and To are both ${name}: a ${N.transfer} moves money between two ${N.accounts}. Choose another one.`,
 	bookedFrom: "From books it as",
 	bookedTo: "To books it as",
 	splitTo: N.Ledger,
@@ -232,6 +234,10 @@ export const L = {
 	otherCurrency: (schedule: string, currency: string, chart: string, chartCurrency: string) => `Not shown: ${schedule} is in ${currency}, and ${chart}'s books are in ${chartCurrency}. Moving money between currencies comes later.`,
 	suggested: "Looks like it pays",
 	settleSuggested: "Settle it",
+	/** An agent's approval: the verb that heads a settlement, what it adds, and the verb that removes one. */
+	settleVerb: "Settle",
+	settledWith: "Settled with",
+	removeSettlement: `Remove ${N.settlement}`,
 	settleWith: `Settle with a ${N.entry}`,
 	settleWithTitle: `Settle with a ${N.entry}`,
 	transaction: N.Posting,
@@ -242,7 +248,7 @@ export const L = {
 	newChartTitle: `New ${N.chart}`,
 	editChartTitle: "Edit {name}",
 	entity: N.Entity,
-	entityName: "Name without World",
+	entityName: "Entity's name",
 	newLedger: `New ${N.ledger}`,
 	newLedgerTitle: `New ${N.ledger}`,
 	editLedgerTitle: "Edit {name}",

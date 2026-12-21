@@ -13,6 +13,7 @@ import { OBLIGATIONS_SERVICE, SIGNAL_LIMIT, status as obligationStatus, statusFi
 import { ACCOUNTS, bindLists, COUNTERPARTIES, OBLIGATIONS, SETTINGS, surface, TRANSACTIONS, ui } from "./declared";
 import { L, N } from "./labels";
 import { addDays, BETWEEN_CURRENCIES, currencies, currency, currencyNamed, HORIZON_DAYS, isAccountKind, isCategoryType, localDate, MAX_AMOUNT, Money, type Doc, type Obligation, type Party, type Portion } from "./model";
+import { describe } from "./preview";
 import { scheduleOccurrences, type ArrangementDetail } from "./schedules";
 import { SAMPLE_ACCOUNTS, SAMPLE_ATTRIBUTIONS, SAMPLE_CHARTS, SAMPLE_CURRENCY, SAMPLE_COUNTERPARTIES, SAMPLE_OBLIGATIONS, SAMPLE_RECEIPTS, SAMPLE_SPLITS, SAMPLE_TRANSACTIONS, SAMPLE_TRANSFERS } from "./sample";
 import { Invalid, Store } from "./store";
@@ -47,6 +48,16 @@ export type Options = { now?: () => number; file?: string; open?: Opener };
 
 /** What a flag's record puts back: an account's archive, a posting's cleared flag, an obligation's void. */
 type FlagRevert = { archived?: boolean; cleared?: boolean; key?: number; void?: boolean };
+/** How a settlement's record is put back: the settlement it made goes, or the one it removed comes back. */
+type SettlementRevert = { unsettle?: number; settle?: { obligation: number; entry: number; posting: number; amount: number }; attribution?: { posting: number; from: Portion[]; to: Portion[] } };
+/** The actions whose records are settlements made or removed (`SettlementRevert`). */
+const SETTLEMENT_ACTIONS = new Set(["save-settle-entry", "settle-suggested", "save-settle-obligation", "remove-settlement"]);
+
+/** Whether two attributions say the same, whatever order their keys were written in. */
+const samePortions = (a: Portion[], b: Portion[]) => {
+	const flat = (ps: Portion[]) => JSON.stringify(ps.map((x) => [x.amount, x.subject, x.subjectName, x.context, x.contextName, x.unclassified]));
+	return Array.isArray(a) && Array.isArray(b) && flat(a) === flat(b);
+};
 
 /** Turns `Invalid` from the model into `InvalidInput`, which the person and agents read. */
 function guard<T>(fn: () => T): T {
@@ -150,10 +161,15 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		return s ? { id: s.id, name: s.name } : null;
 	}
 
-	/** After a settlement: an entry nobody has attributed yet is attributed to the obligation's arrangement and subject. */
+	/** After a settlement: an entry nobody has attributed yet is attributed to the obligation's arrangement and subject. Reverting puts it back. */
 	function attributeSettled(ctx: Context, entry: number, o: Obligation) {
 		const changed = m().attributeToObligation(entry, o, subjectOf(o));
-		if (changed && changed.before !== changed.after) ctx.recorded({ row: String(entry), field: N.Attribution, from: "Unclassified", to: [changed.after.portions[0].subjectName, changed.after.portions[0].contextName].filter(Boolean).join(" · ").slice(0, 200) });
+		if (changed && changed.before !== changed.after) recordAttribution(ctx, entry, changed.after.posting, changed.before.portions, changed.after.portions);
+	}
+	/** An attribution a settlement set, or a revert put back: from one set of portions to another. */
+	function recordAttribution(ctx: Context, entry: number, posting: number, from: Portion[], to: Portion[]) {
+		const words = (ps: Portion[]) => (ps.length === 1 && ps[0].unclassified ? "Unclassified" : ps.map((x) => [x.subjectName, x.contextName].filter(Boolean).join(" · ") || "Nothing in particular").join(", ").slice(0, 200));
+		ctx.recorded({ row: String(entry), field: N.Attribution, from: words(from), to: words(to), revert: { attribution: { posting, from: to, to: from } } satisfies SettlementRevert });
 	}
 
 	/** The person's chart takes World's Me as its reporting entity, once, when World first answers. */
@@ -304,6 +320,12 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		if (!named) throw new InvalidInput(`Choose ${label}.`);
 		return named.id;
 	}
+	/** An account a new entry or transfer can be on: one that isn't archived (the `open-accounts` vocabulary). */
+	function openAccountFrom(value: unknown, label?: string): number {
+		const a = m().account(accountFrom(value, label))!;
+		if (a.archived) throw new InvalidInput(`${a.name} is archived: choose an open ${N.account}, or unarchive it first.`);
+		return a.id;
+	}
 	function chartFrom(value: unknown): number {
 		const id = idOrNull(value);
 		if (id !== null && m().chart(id)) return id;
@@ -356,6 +378,21 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		if (!changed || changed.before === changed.after) return { unchanged: true };
 		ctx.recorded({ row, field, from: on ? "No" : "Yes", to: on ? "Yes" : "No", revert });
 		ctx.invalidate();
+	}
+
+	/**
+	 * A settlement as a record's value reads, from the side it's on: an entry's Settles names the
+	 * obligation and amount, an obligation's Settlements the entry's day and amount.
+	 */
+	function settlementWords(field: string, st: { obligation: number; entry: number; amount: number }): string {
+		const o = m().obligation(st.obligation);
+		if (!o) return "—";
+		const e = m().entry(st.entry);
+		return field === N.Settlements ? `${e ? m().day(e.date) : "—"} ${m().moneyIn(o.chart, st.amount)}` : `${m().obligationTitle(o)} ${m().moneyIn(o.chart, st.amount)}`;
+	}
+	/** Records a settlement made, on the row it was made from; reverting it removes it. */
+	function recordSettled(row: number, field: string, st: { id: number; obligation: number; entry: number; amount: number }, ctx: Context) {
+		ctx.recorded({ row: String(row), field, from: "—", to: settlementWords(field, st), revert: { unsettle: st.id } satisfies SettlementRevert });
 	}
 
 	/** Saves a New dialog's draft: adds the record(s), closes the dialog and, given a screen, selects the new row there. */
@@ -433,7 +470,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				if (value !== "out" && value !== "in") throw new InvalidInput("Choose money out or money in.");
 				set({ flow: value, flowSet: true });
 			} else if (field === "account") {
-				const account = String(accountFrom(value));
+				const account = String(openAccountFrom(value));
 				set({ account, amount: keptAmount(d.amount, accountCode(d.account), accountCode(account)) });
 			}
 			else if (field === "cleared") set({ cleared: value === true });
@@ -441,10 +478,11 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			else if (plain.includes(field)) set({ [field]: text(value) });
 			else return false;
 		} else if (d.dialog === "transfer-new") {
+			// The same account on both sides stays in the draft: the dialog says why Save waits.
 			if (field === "from") {
-				const from = String(accountFrom(value));
+				const from = String(openAccountFrom(value));
 				set({ from, amount: keptAmount(d.amount, accountCode(d.from), accountCode(from)) });
-			} else if (field === "to") set({ to: String(accountFrom(value)) });
+			} else if (field === "to") set({ to: String(openAccountFrom(value)) });
 			else if (plain.includes(field)) set({ [field]: text(value) });
 			else return false;
 		} else if (d.dialog === "split-new" || d.dialog === "split-edit") {
@@ -500,7 +538,8 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		} else if (d.dialog === "chart") {
 			if (field === "entity") {
 				const r = subjectFrom(value, "thing");
-				set({ entity: r?.id ?? "", ...(r && !d.entityName && { entityName: r.name }), ...(r && !d.name && { name: r.name }) });
+				// World's name is the entity's name from now on (kept for when World isn't there).
+				set({ entity: r?.id ?? "", ...(r && { entityName: r.name }), ...(r && !d.name && { name: r.name }) });
 			} else if (field === "currency") {
 				const c = currencyNamed(text(value));
 				if (!c) throw new InvalidInput(`"${text(value)}" isn't a currency ToolBelt knows: choose one, like USD or EUR.`);
@@ -653,6 +692,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			const currencyList = () => currencies().map((x) => ({ id: x.code, label: `${x.code} · ${x.name}` }));
 			bindLists({
 				accounts: () => mm.accounts().map((a) => ({ id: String(a.id), label: a.name })),
+				openAccounts: () => mm.accounts().filter((a) => !a.archived).map((a) => ({ id: String(a.id), label: a.name })),
 				charts: () => mm.charts().map((c) => ({ id: String(c.id), label: c.name })),
 				categories: () => {
 					const cats = mm.categories();
@@ -911,8 +951,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 						const seen = seenOf(x.entry, view);
 						const p = settlingPosting(x.entry, o.id, seen.posting.key);
 						const amount = x.amount ?? Math.min(m().outstanding(o), m().capacity(x.entry, p.key));
-						m().settle({ obligation: o.id, entry: x.entry, posting: p.key, amount });
-						ctx.recorded({ row: String(x.entry), field: L_SETTLES, from: "—", to: `${m().obligationTitle(o)} ${m().moneyIn(o.chart, amount)}` });
+						recordSettled(x.entry, L_SETTLES, m().settle({ obligation: o.id, entry: x.entry, posting: p.key, amount }), ctx);
 						attributeSettled(ctx, x.entry, o);
 						ctx.toast(`Settled ${m().moneyIn(o.chart, amount)} of ${m().obligationTitle(o)}`, "success");
 					});
@@ -924,8 +963,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					const o = hit.obligation;
 					const amount = Math.min(m().outstanding(o), m().capacity(seen.entry.id, hit.posting.key));
 					guard(() => m().store.transaction(() => {
-						m().settle({ obligation: o.id, entry: seen.entry.id, posting: hit.posting.key, amount });
-						ctx.recorded({ row: String(seen.entry.id), field: L_SETTLES, from: "—", to: `${m().obligationTitle(o)} ${m().moneyIn(o.chart, amount)}` });
+						recordSettled(seen.entry.id, L_SETTLES, m().settle({ obligation: o.id, entry: seen.entry.id, posting: hit.posting.key, amount }), ctx);
 						attributeSettled(ctx, seen.entry.id, o);
 					}));
 					ctx.toast(`Settled ${m().moneyIn(o.chart, amount)} of ${m().obligationTitle(o)}`, "success");
@@ -942,8 +980,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 						if (!entry || !posting) throw new InvalidInput(`Choose the ${N.entry} that paid it.`);
 						const o = obligationOf(x.obligation);
 						const amount = x.amount ?? Math.min(m().outstanding(o), m().capacity(entry, posting));
-						m().settle({ obligation: o.id, entry, posting, amount });
-						ctx.recorded({ row: String(o.id), field: N.Settlements, from: "—", to: `${m().day(m().entry(entry)!.date)} ${m().moneyIn(o.chart, amount)}` });
+						recordSettled(o.id, N.Settlements, m().settle({ obligation: o.id, entry, posting, amount }), ctx);
 						attributeSettled(ctx, entry, o);
 						ctx.toast(`Settled ${m().moneyIn(o.chart, amount)} of ${m().obligationTitle(o)}`, "success");
 					});
@@ -952,9 +989,10 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					const st = m().settlement(idOf(payload?.item));
 					const owner = s === surface(OBLIGATIONS) ? st?.obligation : st?.entry;
 					if (!st || String(owner) !== text(payload?.rowId)) throw new InvalidInput(`That ${N.settlement} is no longer here.`);
+					const field = s === surface(OBLIGATIONS) ? N.Settlements : L_SETTLES;
+					const from = settlementWords(field, st);
 					m().unsettle(st.id);
-					const o = m().obligation(st.obligation);
-					ctx.recorded({ row: text(payload?.rowId), field: s === surface(OBLIGATIONS) ? N.Settlements : L_SETTLES, from: `${o ? `${m().obligationTitle(o)} ${m().moneyIn(o.chart, st.amount)}` : "—"}`, to: "—" });
+					ctx.recorded({ row: text(payload?.rowId), field, from, to: "—", revert: { settle: { obligation: st.obligation, entry: st.entry, posting: st.posting, amount: st.amount } } satisfies SettlementRevert });
 					ctx.invalidate();
 					return;
 				}
@@ -1109,7 +1147,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				case "save-chart": {
 					const d = drafts.get(k);
 					if (d?.dialog !== "chart") return false;
-					const f = { name: d.name, entity: d.entity || null, entityName: d.entityName.trim() || (d.entity ? w.name(d.entity) : ""), currency: d.currency };
+					const f = { name: d.name, entity: d.entity || null, entityName: d.entity ? w.name(d.entity, d.entityName) : d.entityName.trim(), currency: d.currency };
 					if (d.id === undefined)
 						return save(k, instance, null, ctx, () => {
 							const ch = m().addChart(f);
@@ -1220,6 +1258,10 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			}
 			return false;
 		},
+		// What an agent's change would do, for the person to read before allowing it (preview.ts).
+		onPreview(s, name, payload, _ctx, { instance, view }) {
+			return describe({ n: names(), draft: drafts.get(key(s, instance)), seen: (rowId) => seenOf(rowId, view), obligation: obligationOf, subjectOf }, name, payload);
+		},
 		onRevert(record: RevertRecord, ctx) {
 			const revert = record.revert as FlagRevert | undefined;
 			if ((record.name === "archive" || record.name === "unarchive") && typeof revert?.archived === "boolean") {
@@ -1238,6 +1280,35 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				const o = obligationOf(record.row);
 				if (o.void === revert.void) throw new InvalidInput(`It is ${o.void ? "void" : "not void"} already.`);
 				return void setFlag(String(o.id), { void: !revert.void }, "Void", revert.void, ctx, () => m().changeObligation(o.id, { void: revert.void }));
+			}
+			// A settlement made goes again; one removed comes back, if the money and what's owed still allow it.
+			const back = record.revert as SettlementRevert | undefined;
+			if (SETTLEMENT_ACTIONS.has(record.name) && back?.attribution) {
+				// The attribution a settlement set goes back to what it was, unless someone changed it since.
+				const { posting, from, to } = back.attribution;
+				const e = entryOf(record.row);
+				if (!samePortions(m().portions(e.id, posting), from)) throw new InvalidInput(`Its ${N.Attribution.toLowerCase()} changed since: change it in its drawer.`);
+				guard(() => m().replaceAttribution(e.id, posting, to));
+				recordAttribution(ctx, e.id, posting, from, to);
+				ctx.invalidate();
+				return;
+			}
+			if (SETTLEMENT_ACTIONS.has(record.name) && (typeof back?.unsettle === "number" || back?.settle)) {
+				const field = record.field === N.Settlements ? N.Settlements : L_SETTLES;
+				if (typeof back.unsettle === "number") {
+					const st = m().settlement(back.unsettle);
+					if (!st) throw new InvalidInput(`That ${N.settlement} was removed since.`);
+					const from = settlementWords(field, st);
+					m().unsettle(st.id);
+					ctx.recorded({ row: record.row, field, from, to: "—", revert: { settle: { obligation: st.obligation, entry: st.entry, posting: st.posting, amount: st.amount } } satisfies SettlementRevert });
+				} else {
+					const f = back.settle!;
+					if (![f.obligation, f.entry, f.posting, f.amount].every(Number.isSafeInteger)) throw new InvalidInput(`That ${N.settlement}'s record is incomplete.`);
+					const st = guard(() => m().settle(f));
+					ctx.recorded({ row: record.row, field, from: "—", to: settlementWords(field, st), revert: { unsettle: st.id } satisfies SettlementRevert });
+				}
+				ctx.invalidate();
+				return;
 			}
 			return false;
 		},

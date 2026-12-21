@@ -1788,13 +1788,8 @@ export class Money {
 		return this.store.all<SettlementState>(SETTLEMENT).some((s) => theirs.has(s.obligation) && this.entry(s.entry)?.postings.find((p) => p.key === s.posting)?.ledger === ledger);
 	}
 
-	/**
-	 * After a settlement: the settling entry's one income or expense posting in the obligation's
-	 * chart, if nobody has attributed it yet, is attributed to the obligation's context (the
-	 * arrangement) and the subject it is for (a schedule's subject thing). Reviewed attributions
-	 * are never changed.
-	 */
-	attributeToObligation(entry: number, o: Obligation, subject: { id: string; name: string } | null = null) {
+	/** The posting a settlement of `o` would attribute (`attributeToObligation`), if any; changes nothing. */
+	toAttribute(entry: number, o: Obligation): Posting | undefined {
 		const e = this.entry(entry);
 		if (!e || o.context === null) return undefined;
 		const cats = e.postings.filter((p) => {
@@ -1802,9 +1797,20 @@ export class Money {
 			return !!l && isCategoryType(l.type) && l.chart === o.chart;
 		});
 		if (cats.length !== 1) return undefined;
-		const p = cats[0];
-		const portions = this.portions(e.id, p.key);
-		if (portions.length !== 1 || !portions[0].unclassified) return undefined;
+		const portions = this.portions(e.id, cats[0].key);
+		return portions.length === 1 && portions[0].unclassified ? cats[0] : undefined;
+	}
+
+	/**
+	 * After a settlement: the settling entry's one income or expense posting in the obligation's
+	 * chart, if nobody has attributed it yet, is attributed to the obligation's context (the
+	 * arrangement) and the subject it is for (a schedule's subject thing). Reviewed attributions
+	 * are never changed.
+	 */
+	attributeToObligation(entry: number, o: Obligation, subject: { id: string; name: string } | null = null) {
+		const p = this.toAttribute(entry, o);
+		if (!p) return undefined;
+		const e = this.entry(entry)!;
 		return this.replaceAttribution(e.id, p.key, [{ amount: p.amount, subject: subject?.id ?? null, subjectName: subject?.name ?? "", context: o.context, contextName: o.contextName, unclassified: false }]);
 	}
 }
