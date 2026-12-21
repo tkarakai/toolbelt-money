@@ -3,6 +3,7 @@
 // nouns messages use. Screens use LifeOR2's names (docs/architecture.md, "Glossary"): journal
 // entries, ledger accounts (income and expense ones too), financial accounts, postings, monetary
 // obligations. The manifest's screen titles (toolbelt.json) repeat `SCREENS`: change both.
+import type { TypedValue } from "@toolbelt/sdk";
 
 const listOf = (items: string[]) => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
@@ -112,6 +113,12 @@ export const L = {
 	newTransferTitle: "Transfer",
 	counterparty: N.Counterparty,
 	amount: "Amount",
+	/** Whether an amount is money out of the financial account or into it. */
+	flow: "In or out",
+	flowOut: "Money out",
+	flowIn: "Money in",
+	net: "Net",
+	splitsAddUp: (account: string) => `Seen from ${account}: its amount is what these add up to.`,
 	date: "Date",
 	category: N.Ledger,
 	account: N.Account,
@@ -183,8 +190,9 @@ export const L = {
 	newCounterparty: `New ${N.counterparty}`,
 	newCounterpartyTitle: `New ${N.counterparty}`,
 	defaultLedger: `Default ${N.ledger}`,
+	noDefault: `No default ${N.ledger}`,
 	worldThing: "In World",
-	lastUsed: "Last",
+	lastUsed: "Last used",
 	// Monetary obligations
 	newObligation: "New",
 	newObligationTitle: `New ${N.obligation}`,
@@ -205,7 +213,14 @@ export const L = {
 	addDocument: `Add ${N.document}`,
 	addDocumentTitle: `Add ${N.document}`,
 	upcoming: N.Expecteds,
-	expectedTitle: (reference: string, amount: string, direction: "receivable" | "payable", party: string, estimate: boolean) => `${reference}: ${estimate ? "about " : ""}${amount} ${direction === "receivable" ? "from" : "to"} ${party}`,
+	expectedIn: "Expected in",
+	expectedOut: "Expected out",
+	/** The groups of Monetary obligations, by how soon they're due. */
+	urgency: { overdue: "Overdue", soon: "Next 7 days", later: "Later", paid: "Settled", void: "Void" },
+	expectedTitle: (reference: string, amount: string | TypedValue, direction: "receivable" | "payable", party: string, estimate: boolean): TypedValue => ({
+		typed: "text",
+		parts: [`${reference}: ${estimate ? "about " : ""}`, amount, ` ${direction === "receivable" ? "from" : "to"} ${party}`],
+	}),
 	noAmount: "a variable amount",
 	nobody: "nobody",
 	estimate: "Estimate",
@@ -215,15 +230,15 @@ export const L = {
 	arrangementTerm: (arrangement: string, term: string) => `${term} · ${arrangement}`,
 	fromSchedule: (arrangement: string, term: string) => `From ${arrangement}'s ${term} in World.`,
 	together: (names: string[], direction: "receivable" | "payable") => (direction === "receivable" ? `${listOf(names)} owe it together.` : `Owed to ${listOf(names)} together.`),
-	otherCurrency: (terms: string[], currency: string) => `Not shown: ${listOf(terms)} ${terms.length === 1 ? "is" : "are"} in another currency than ${currency}.`,
+	otherCurrency: (schedule: string, currency: string, chart: string, chartCurrency: string) => `Not shown: ${schedule} is in ${currency}, and ${chart}'s books are in ${chartCurrency}. Moving money between currencies comes later.`,
 	suggested: "Looks like it pays",
 	settleSuggested: "Settle it",
 	settleWith: `Settle with a ${N.entry}`,
 	settleWithTitle: `Settle with a ${N.entry}`,
 	transaction: N.Posting,
 	// Settings
-	currency: "Home currency",
-	currencyCard: "Currency",
+	currency: "Currency",
+	currencyFixed: `Fixed: it has ${N.entries} or ${N.obligations}`,
 	newChart: `New ${N.chart}`,
 	newChartTitle: `New ${N.chart}`,
 	editChartTitle: "Edit {name}",

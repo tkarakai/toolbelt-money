@@ -3,11 +3,12 @@
 // (bank, card, cash, loan) as typed metadata on one asset or liability ledger account; journal
 // entries whose postings sum to zero in every chart; per-posting attribution to World's subjects
 // and contexts; counterparties; links to receipts and documents; and monetary obligations with
-// their settlements and adjustments. Amounts are integers in the home currency's minor unit,
-// debit positive. Checks throw `Invalid` with words for the person.
+// their settlements and adjustments. Each chart keeps its books in one currency: every amount on
+// it is an integer in that currency's minor unit, debit positive. Checks throw `Invalid` with words
+// for the person, amounts and dates in them written by the person's preferences.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { checkDate, checkNotes, currencyOf, DEFAULT_CURRENCY, dateWords, defaultCurrency, listWords, localDate, MAX_AMOUNT, money, tidyName, type Currency } from "./amounts";
+import { checkDate, checkNotes, currency, DEFAULT_CURRENCY, DEFAULT_PREFERENCES, dateText, listWords, localDate, MAX_AMOUNT, moneyText, tidyName, type Currency, type Preferences } from "./amounts";
 import { ACCOUNT_KIND_LABELS, L, LEDGER_TYPE_LABELS, N, SYSTEM_LEDGER_NAMES } from "./labels";
 import type { Occurrence } from "./schedules";
 import { Invalid, type Current, type Store } from "./store";
@@ -16,8 +17,12 @@ export * from "./amounts";
 
 // ── charts and ledger accounts ──────────────────────────────────────────
 
-/** A chart of accounts: the books of one reporting entity, a World thing (Me, a company), or a name without World. */
-export type ChartState = { name: string; entity: string | null; entityName: string; order: number };
+/**
+ * A chart of accounts: the books of one reporting entity, a World thing (Me, a company), or a name
+ * without World, kept in one currency (ISO 4217): every amount on it is in that currency's minor
+ * unit. The currency can change until the chart has journal entries or monetary obligations.
+ */
+export type ChartState = { name: string; entity: string | null; entityName: string; order: number; currency: string };
 export type Chart = Current<ChartState>;
 export const CHART = "chart";
 
@@ -76,6 +81,8 @@ export const DEFAULT_BUSINESS_CATEGORIES: { type: "income" | "expense"; name: st
 	{ type: "expense", name: "Taxes" },
 	{ type: "expense", name: "Other" },
 ];
+/** The words a refusal of money between two currencies starts with. */
+export const BETWEEN_CURRENCIES = "Moving money between currencies comes later";
 /** The person's chart, made once: its name and the reporting entity's name without World. */
 export const PERSONAL_CHART = { name: "Personal", entityName: "Me" };
 
@@ -252,48 +259,54 @@ export class Money {
 		readonly now: () => number = Date.now,
 		/** Money's data folder now, for paths kept relative to it (`IN_DATA`). */
 		readonly dataRoot: () => string = () => "",
-		/** The locale a new Money takes its currency from ("en-GB"), asked only once, when it starts. */
-		readonly locale: () => string | undefined = () => undefined,
+		/** The person's language and region preferences now: a new chart's currency, and how messages write amounts and dates. */
+		readonly prefs: () => Preferences = () => DEFAULT_PREFERENCES,
 	) {}
 
 	today(): string {
 		return localDate(this.now());
 	}
 
-	private localeSeen?: { locale: string | undefined };
-	/** The Mac's locale, asked once: for a new Money's currency, and for a typed currency currency.ts has no locale for. */
-	private macLocale(): string | undefined {
-		return (this.localeSeen ??= { locale: this.locale() }).locale;
-	}
-
-	/** The currency and the person's chart with its default ledger accounts, once (`meta.seeded`). */
+	/** The person's chart with its default ledger accounts, once (`meta.seeded`), in the person's currency. */
 	seed() {
 		if (this.store.meta("seeded")) return;
 		this.store.transaction(() => {
-			if (!this.store.meta("currency")) this.store.setMeta("currency", defaultCurrency(this.macLocale()));
-			this.makeChart({ name: PERSONAL_CHART.name, entity: null, entityName: PERSONAL_CHART.entityName }, DEFAULT_CATEGORIES);
+			this.makeChart({ name: PERSONAL_CHART.name, entity: null, entityName: PERSONAL_CHART.entityName, currency: this.defaultCurrency() }, DEFAULT_CATEGORIES);
 			this.store.setMeta("seeded", "1");
 		});
 	}
 
-	// ── settings ──
+	// ── currencies ──
 
-	currency(): Currency {
-		this.seed();
-		return currencyOf(this.store.meta("currency") ?? DEFAULT_CURRENCY, this.macLocale()) ?? currencyOf(DEFAULT_CURRENCY)!;
+	/** The currency a new chart starts in: the person's (Language & region), else US dollars. */
+	defaultCurrency(): string {
+		return currency(this.prefs().currency)?.code ?? DEFAULT_CURRENCY;
 	}
 
-	/** Sets the home currency; once amounts are kept, only one with as many decimals (they would change meaning). */
-	setCurrency(code: string): { before: Currency; after: Currency } {
-		const after = currencyOf(code, this.macLocale());
-		if (!after) throw new Invalid(`"${code}" isn't a currency code: give three letters, like USD or EUR.`);
-		const before = this.currency();
-		if (after.code === before.code) return { before, after: before };
-		const used = this.store.all(ENTRY).length > 0 || this.store.all(OBLIGATION).length > 0;
-		if (used && after.digits !== before.digits)
-			throw new Invalid(`${after.code} has ${after.digits === 0 ? "no decimals" : `${after.digits} decimals`} and ${before.code} ${before.digits === 0 ? "none" : before.digits}: amounts kept in ${before.code} would change. Choose a currency with ${before.digits === 0 ? "no decimals" : `${before.digits} decimals`}.`);
-		this.store.setMeta("currency", after.code);
-		return { before, after };
+	/** The currency a chart keeps its books in. */
+	chartCurrency(chart: number): Currency {
+		return currency(this.chart(chart)?.currency) ?? currency(DEFAULT_CURRENCY)!;
+	}
+
+	/** The currency of a ledger account's chart. */
+	ledgerCurrency(ledger: number): Currency {
+		return this.chartCurrency(this.ledger(ledger)?.chart ?? 0);
+	}
+
+	/** An amount in a chart's currency as a message writes it, by the person's preferences. */
+	moneyIn(chart: number, minor: number, plus = false): string {
+		return moneyText(minor, this.chartCurrency(chart).code, this.prefs(), plus);
+	}
+
+	/** A day as a message writes it, by the person's preferences. */
+	day(date: string): string {
+		return dateText(date, this.prefs());
+	}
+
+	/** Whether a chart's currency is fixed: it has journal entries or monetary obligations. */
+	currencyFixed(chart: number): boolean {
+		const u = this.chartUses(chart);
+		return u.entries > 0 || u.obligations > 0;
 	}
 
 	// ── charts ──
@@ -326,10 +339,17 @@ export class Money {
 			const clash = this.store.all<ChartState>(CHART).find((c) => c.id !== id && c.entity === out.entity);
 			if (clash) throw new Invalid(`${clash.name} keeps that ${N.entity}'s books already: one ${N.chart} per ${N.entity}.`);
 		}
+		if (out.currency !== undefined) {
+			const c = currency(out.currency);
+			if (!c) throw new Invalid(`"${out.currency}" isn't a currency ToolBelt knows: give its ISO code, like USD or EUR.`);
+			out.currency = c.code;
+			const before = id === null ? undefined : this.chart(id);
+			if (before && before.currency !== c.code && this.currencyFixed(id!)) throw new Invalid(`${before.name} has ${N.entries} or ${N.obligations} in ${before.currency}: its currency stays.`);
+		}
 		return out;
 	}
 
-	private makeChart(f: Pick<ChartState, "name" | "entity" | "entityName">, categories: typeof DEFAULT_CATEGORIES): Chart {
+	private makeChart(f: Pick<ChartState, "name" | "entity" | "entityName" | "currency">, categories: typeof DEFAULT_CATEGORIES): Chart {
 		const order = Math.max(0, ...this.store.all<ChartState>(CHART).map((c) => c.order)) + 1;
 		const chart = this.store.add<ChartState>(CHART, { ...(this.checkChart(null, f) as ChartState), order }, this.now());
 		let at = 0;
@@ -341,10 +361,10 @@ export class Money {
 		return chart;
 	}
 
-	/** Adds a chart with its system ledger accounts and a business's default categories. */
-	addChart(f: { name: string; entity?: string | null; entityName?: string }): Chart {
+	/** Adds a chart with its system ledger accounts and a business's default categories, in `currency` or the person's. */
+	addChart(f: { name: string; entity?: string | null; entityName?: string; currency?: string }): Chart {
 		this.seed();
-		return this.store.transaction(() => this.makeChart({ name: f.name, entity: f.entity ?? null, entityName: f.entityName ?? "" }, DEFAULT_BUSINESS_CATEGORIES));
+		return this.store.transaction(() => this.makeChart({ name: f.name, entity: f.entity ?? null, entityName: f.entityName ?? "", currency: f.currency || this.defaultCurrency() }, DEFAULT_BUSINESS_CATEGORIES));
 	}
 
 	changeChart(id: number, patch: Partial<Omit<ChartState, "order">>) {
@@ -627,7 +647,7 @@ export class Money {
 		const date = checkDate(opened, "Opened");
 		if (date > this.today()) throw new Invalid(`A ${N.account}'s opening date can't be after today.`);
 		const first = id === null ? undefined : this.entriesOf(id).at(-1);
-		if (first && first.date < date) throw new Invalid(`It has ${N.entries} from ${dateWords(first.date, this.currency())}: its opening date can't be after that.`);
+		if (first && first.date < date) throw new Invalid(`It has ${N.entries} from ${this.day(first.date)}: its opening date can't be after that.`);
 		return date;
 	}
 
@@ -703,6 +723,9 @@ export class Money {
 		if (patch.chart !== undefined && patch.chart !== before.chart) {
 			if (!this.chart(patch.chart)) throw new Invalid(`That ${N.chart} is no longer here.`);
 			if (this.entriesOf(id).length) throw new Invalid(`It has ${N.entries} in ${this.chart(before.chart)?.name}: it stays in that ${N.chart}.`);
+			const from = this.chartCurrency(before.chart);
+			const to = this.chartCurrency(patch.chart);
+			if (from.code !== to.code && (patch.opening ?? openingBefore) !== 0) throw new Invalid(`Its opening balance is in ${from.code} and ${this.chart(patch.chart)?.name} keeps ${to.code} books: ${BETWEEN_CURRENCIES}. Set the opening balance to zero first.`);
 		}
 		return this.store.transaction(() => {
 			const ledgerPatch: Partial<LedgerState> = {};
@@ -917,10 +940,12 @@ export class Money {
 			if (account) {
 				const kept = before?.postings.some((q) => q.ledger === p.ledger);
 				if (account.archived && !kept) throw new Invalid(`${account.name} is archived: unarchive it first.`);
-				if (e.date < account.opened && e.opening === null) throw new Invalid(`${account.name} opened on ${dateWords(account.opened, this.currency())}: a ${N.entry} can't be before that.`);
+				if (e.date < account.opened && e.opening === null) throw new Invalid(`${account.name} opened on ${this.day(account.opened)}: a ${N.entry} can't be before that.`);
 			}
 		}
-		for (const [chart, sum] of sums) if (sum !== 0) throw new Invalid(`Its postings in ${this.chart(chart)?.name ?? `a ${N.chart}`} don't balance: they are off by ${money(Math.abs(sum), this.currency())}.`);
+		const codes = [...new Set([...sums.keys()].map((chart) => this.chartCurrency(chart).code))];
+		if (codes.length > 1) throw new Invalid(`${BETWEEN_CURRENCIES}: its ${N.postings} are in ${listWords(codes)}.`);
+		for (const [chart, sum] of sums) if (sum !== 0) throw new Invalid(`Its postings in ${this.chart(chart)?.name ?? `a ${N.chart}`} don't balance: they are off by ${this.moneyIn(chart, Math.abs(sum))}.`);
 		if (e.opening === null && !e.postings.some((p) => byLedger.has(p.ledger))) throw new Invalid(`A ${N.entry} moves money in or out of one of your ${N.accounts}.`);
 	}
 
@@ -955,7 +980,7 @@ export class Money {
 			const o = this.obligation(s.obligation);
 			const settled = this.settlementsOfEntry(id).filter((x) => x.posting === s.posting).reduce((t, x) => t + x.amount, 0);
 			const okay = p && o && byLedger.get(p.ledger)?.chart === o.chart && sign(p.amount) === (this.direction(o) === "receivable" ? 1 : -1) && Math.abs(p.amount) >= settled;
-			if (!okay) throw new Invalid(`It settles ${o ? this.obligationTitle(o) : `a ${N.obligation}`}: remove that ${N.settlement} first, or keep its amount at least ${money(settled, this.currency())}.`);
+			if (!okay) throw new Invalid(`It settles ${o ? this.obligationTitle(o) : `a ${N.obligation}`}: remove that ${N.settlement} first, or keep its amount at least ${o ? this.moneyIn(o.chart, settled) : settled}.`);
 		}
 		return this.store.transaction(() => {
 			const changed = this.store.change<EntryState>(ENTRY, id, next, this.now(), next.date !== before.date ? next.date : null)!;
@@ -1015,6 +1040,7 @@ export class Money {
 		const from = this.account(f.from);
 		const to = this.account(f.to);
 		if (!from || !to) throw new Invalid(`Choose the ${N.accounts} it moves between.`);
+		this.sameCurrency(from, to);
 		const amount = Math.abs(f.amount);
 		if (!amount) throw new Invalid("Give the amount: it can't be zero.");
 		const postings = [
@@ -1024,6 +1050,13 @@ export class Money {
 		if (from.chart !== to.chart)
 			postings.push({ ledger: this.bookedLedger(from.chart, f.fromBooked), amount, cleared: false }, { ledger: this.bookedLedger(to.chart, f.toBooked), amount: -amount, cleared: false });
 		return this.addEntry({ date: f.date, notes: f.notes, counterparty: f.counterparty, postings });
+	}
+
+	/** Refuses a transfer between financial accounts whose charts keep different currencies. */
+	private sameCurrency(from: Account, to: Account) {
+		const a = this.chartCurrency(from.chart).code;
+		const b = this.chartCurrency(to.chart).code;
+		if (a !== b) throw new Invalid(`${BETWEEN_CURRENCIES}: ${from.name} is in ${a}, ${to.name} in ${b}.`);
 	}
 
 	/** A cross-chart transfer's counter-account in a chart: one of its non-financial ledger accounts, else Between charts. */
@@ -1127,6 +1160,7 @@ export class Money {
 		const to = patch.to === undefined ? into.account : this.account(patch.to);
 		if (!from || !to) throw new Invalid(`Choose the ${N.accounts} it moves between.`);
 		if (from.id === to.id) throw new Invalid(`A transfer moves money between two ${N.accounts}: choose another one.`);
+		this.sameCurrency(from, to);
 		const amount = patch.amount === undefined ? into.posting.amount : Math.abs(checkMinor(patch.amount));
 		if (!amount) throw new Invalid("Give the amount: it can't be zero.");
 		const counters = this.counterPostings(e, byLedger);
@@ -1253,7 +1287,8 @@ export class Money {
 			const classified = !x.unclassified || subject !== null || context !== null;
 			return { amount: x.amount, subject, subjectName: subject === null ? "" : String(x.subjectName ?? "").slice(0, 200), context, contextName: context === null ? "" : String(x.contextName ?? "").slice(0, 200), unclassified: !classified };
 		});
-		if (sum !== p.amount) throw new Invalid(`The ${N.portions} add up to ${money(sum, this.currency())}, not the posting's ${money(p.amount, this.currency())}.`);
+		const chart = this.ledger(p.ledger)?.chart ?? 0;
+		if (sum !== p.amount) throw new Invalid(`The ${N.portions} add up to ${this.moneyIn(chart, sum)}, not the posting's ${this.moneyIn(chart, p.amount)}.`);
 		return out;
 	}
 
@@ -1458,7 +1493,9 @@ export class Money {
 		this.checkObligation(next);
 		const settled = this.settledOf(id);
 		if (settled && (next.chart !== before.chart || this.direction(next) !== this.direction(before))) throw new Invalid(`It has ${N.settlements}: its ${N.chart} and direction stay.`);
-		if (next.amount + this.adjustedOf(id) < settled) throw new Invalid(`${money(settled, this.currency())} of it is settled: its amount can't be less.`);
+		if (next.chart !== before.chart && this.chartCurrency(next.chart).code !== this.chartCurrency(before.chart).code)
+			throw new Invalid(`Its amount is in ${this.chartCurrency(before.chart).code} and ${this.chart(next.chart)?.name} keeps ${this.chartCurrency(next.chart).code} books: ${BETWEEN_CURRENCIES}.`);
+		if (next.amount + this.adjustedOf(id) < settled) throw new Invalid(`${this.moneyIn(before.chart, settled)} of it is settled: its amount can't be less.`);
 		return this.store.change<ObligationState>(OBLIGATION, id, next, this.now());
 	}
 
@@ -1557,9 +1594,9 @@ export class Money {
 		checkMinor(f.amount);
 		if (f.amount <= 0) throw new Invalid("Give the amount it settles: more than zero.");
 		const capacity = this.capacity(e.id, p.key);
-		if (f.amount > capacity) throw new Invalid(`Only ${money(capacity, this.currency())} of that ${N.entry} is left to apply.`);
+		if (f.amount > capacity) throw new Invalid(`Only ${this.moneyIn(o.chart, capacity)} of that ${N.entry} is left to apply.`);
 		const outstanding = this.outstanding(o);
-		if (f.amount > outstanding) throw new Invalid(`Only ${money(outstanding, this.currency())} is outstanding: record more as an ${N.adjustment}, or apply less.`);
+		if (f.amount > outstanding) throw new Invalid(`Only ${this.moneyIn(o.chart, outstanding)} is outstanding: record more as an ${N.adjustment}, or apply less.`);
 		return this.store.add<SettlementState>(SETTLEMENT, { obligation: o.id, entry: e.id, posting: p.key, amount: f.amount }, this.now(), e.date);
 	}
 
@@ -1575,7 +1612,7 @@ export class Money {
 		if (!f.amount) throw new Invalid("Give the amount: it can't be zero.");
 		const date = checkDate(f.date || this.today(), "Date");
 		const reason = checkNotes(f.reason ?? "");
-		if (this.outstanding(o) + f.amount < 0) throw new Invalid(`That takes it below zero: only ${money(this.outstanding(o), this.currency())} is outstanding.`);
+		if (this.outstanding(o) + f.amount < 0) throw new Invalid(`That takes it below zero: only ${this.moneyIn(o.chart, this.outstanding(o))} is outstanding.`);
 		return this.store.add<AdjustmentState>(ADJUSTMENT, { obligation: o.id, amount: f.amount, date, reason }, this.now(), date);
 	}
 

@@ -3,7 +3,6 @@
 // paid, as a record facet status (the SDK's `RecordStatusFacet`), with the amount, what's still
 // outstanding and where Money shows it. Everything here reads; nothing is kept for callers.
 import { InvalidInput, type RecordStatusFacet } from "@toolbelt/sdk";
-import { dateWords, money } from "./amounts";
 import type { Expected, Money, Obligation } from "./model";
 
 export const OBLIGATIONS_SERVICE = "obligations";
@@ -15,8 +14,8 @@ export const SIGNAL_LIMIT = 100;
 export const OBLIGATIONS_SCREEN = "obligations";
 
 /**
- * One occurrence as `status` answers it. `amount` and `outstanding` are in the home currency's
- * minor units (`currency`, `decimals`), null for a variable amount without an estimate; `due` the
+ * One occurrence as `status` answers it. `amount` and `outstanding` are in minor units of the
+ * currency its chart of accounts keeps (`currency`, `decimals`), null for a variable amount without an estimate; `due` the
  * day it's due; `settledOn` the day of the last settlement once nothing is outstanding.
  */
 export type StatusItem = {
@@ -71,15 +70,15 @@ function kept(m: Money): Map<string, { obligation?: Obligation; expected?: Expec
 
 /** Whether an obligation is paid, as a record facet status: settled succeeded, void canceled, anything else open. */
 function obligationItem(m: Money, key: string, o: Obligation): StatusItem {
-	const c = m.currency();
+	const c = m.chartCurrency(o.chart);
 	const outstanding = m.outstanding(o);
 	const settlements = m.settlementsOf(o.id);
 	const settled = settlements.reduce((t, s) => t + s.amount, 0);
 	const lastDay = settlements.map((s) => m.entry(s.entry)?.date ?? "").sort().at(-1) || undefined;
 	let status: RecordStatusFacet;
 	if (o.void) status = { state: "canceled", reason: "Voided in Money" };
-	else if (outstanding <= 0) status = { state: "succeeded", reason: lastDay ? `Paid on ${dateWords(lastDay, c)}` : "Nothing outstanding", ...(lastDay && { since: lastDay }) };
-	else if (settled > 0) status = { state: "open", reason: `${money(settled, c)} paid, ${money(outstanding, c)} outstanding` };
+	else if (outstanding <= 0) status = { state: "succeeded", reason: lastDay ? `Paid on ${m.day(lastDay)}` : "Nothing outstanding", ...(lastDay && { since: lastDay }) };
+	else if (settled > 0) status = { state: "open", reason: `${m.moneyIn(o.chart, settled)} paid, ${m.moneyIn(o.chart, outstanding)} outstanding` };
 	else status = { state: "open", reason: "Not paid yet" };
 	return {
 		key,
@@ -87,7 +86,7 @@ function obligationItem(m: Money, key: string, o: Obligation): StatusItem {
 		amount: o.amount,
 		outstanding: o.void ? 0 : Math.max(0, outstanding),
 		currency: c.code,
-		decimals: c.digits,
+		decimals: c.decimals,
 		due: o.due,
 		...(status.state === "succeeded" && lastDay && { settledOn: lastDay }),
 		estimate: o.estimate === true,
@@ -98,14 +97,14 @@ function obligationItem(m: Money, key: string, o: Obligation): StatusItem {
 
 /** An expected flow not yet incurred: open, with its predicted amount; void (World no longer schedules it): canceled. */
 function expectedItem(m: Money, key: string, e: Expected): StatusItem {
-	const c = m.currency();
+	const c = m.chartCurrency(e.chart);
 	return {
 		key,
 		status: e.void ? { state: "canceled", reason: "No longer scheduled" } : { state: "open", reason: "Expected, not due yet" },
 		amount: e.amount,
 		outstanding: e.void ? 0 : e.amount,
 		currency: c.code,
-		decimals: c.digits,
+		decimals: c.decimals,
 		due: e.date,
 		estimate: e.estimate,
 		screen: OBLIGATIONS_SCREEN,

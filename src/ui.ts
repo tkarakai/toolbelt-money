@@ -1,33 +1,67 @@
 // How Money's screens look, all drawn from the declaration (declared.ts) so they can't drift from
-// what agents are told, with every label from labels.ts and every amount and date in the home
-// currency's format: Journal entries (each seen from one financial account, its other postings and
-// attribution), Financial accounts (by chart, with balances), Counterparties, Monetary obligations
-// (outstanding and status, derived) and Settings (currency, charts, ledger accounts).
-import type { Context, Dialog, Node, Row, View } from "@toolbelt/sdk";
+// what agents are told, with every label from labels.ts. Amounts and dates are typed values
+// (`ui.typed-values`) that ToolBelt formats by the person's region; each amount carries its chart's
+// currency. Journal entries (each seen from one financial account: a register with running
+// balances), Financial accounts (by chart, with balances), Counterparties, Monetary obligations
+// (what's overdue and due soon first) and Settings (charts of accounts and ledger accounts).
+import { typed, type Context, type Dialog, type Node, type Row, type TypedValue, type View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
 import { accountFacts, ACCOUNTS, ARCHIVED, chartFacts, COUNTERPARTIES, DATE_RANGES, expectedFacts, ledgerFacts, OBLIGATIONS, obligationFacts, TRANSACTIONS, transactionFacts, ui, UNCLASSIFIED, UPCOMING } from "./declared";
 import { ACCOUNT_KIND_LABELS, DIRECTION_LABELS, L, LEDGER_TYPE_LABELS, N, STATUS_LABELS } from "./labels";
-import { accountKind, amountText, dateWords, fileName, HORIZON_DAYS, isCategoryType, kindLabel, LEDGER_TYPES, localDate, money, monthWords, type Account, type AccountKind, type Chart, type Counterparty, type Currency, type Doc, type Entry, type Expected, type Ledger, type Money, type Obligation, type Portion, type Posting } from "./model";
+import {
+	accountKind,
+	currency,
+	daysBetween,
+	fileName,
+	HORIZON_DAYS,
+	isCategoryType,
+	kindLabel,
+	LEDGER_TYPES,
+	listWords,
+	localDate,
+	monthWords,
+	moneyText,
+	type Account,
+	type AccountKind,
+	type Chart,
+	type Counterparty,
+	type Doc,
+	type Entry,
+	type Expected,
+	type Ledger,
+	type Money,
+	type Obligation,
+	type ObligationStatus,
+	type Portion,
+	type Posting,
+	type Preferences,
+} from "./model";
 import type { World } from "./world";
 
 // ── drafts ──────────────────────────────────────────────────────────────
 
-/** New transaction's draft: the account's id, the counterparty's name, a category id ("" none), World ids, until Save. */
-export type TransactionDraft = { dialog: "transaction-new"; account: string; counterparty: string; amount: string; date: string; category: string; subject: string; context: string; cleared: boolean; notes: string; error?: string };
-export type TransferDraft = { dialog: "transfer-new"; from: string; to: string; amount: string; date: string; notes: string; error?: string };
-/** A split's draft on the entry seen from posting `from`: Add split, or Edit split (`key`). */
-export type SplitDraft = { dialog: "split-new" | "split-edit"; entry: number; from: number; key?: number; ledger: string; amount: string; memo: string; subject: string; context: string; portions: boolean; error?: string };
-/** A portion's draft: Attribution (edit portion `index`) or Split off part (from portion `index`). */
-export type PortionDraft = { dialog: "portion-edit" | "portion-split"; entry: number; posting: number; index: number; amount: string; subject: string; context: string; classified: boolean; error?: string };
-export type SettleEntryDraft = { dialog: "settle-entry"; entry: number; obligation: string; amount: string; error?: string };
-export type SettleObligationDraft = { dialog: "settle-obligation"; obligation: number; posting: string; amount: string; error?: string };
+/** Whether a new entry's amount is money out of the financial account or into it. */
+export type Flow = "out" | "in";
+/**
+ * New journal entry's draft until Save: the account's id, the counterparty's name, the amount
+ * (unsigned minor units, its sign from `flow`), a category id ("" none), World ids. `flowSet`: the
+ * person chose the flow, so a category no longer picks it.
+ */
+export type TransactionDraft = { dialog: "transaction-new"; account: string; counterparty: string; amount: number | null; flow: Flow; flowSet: boolean; date: string; category: string; subject: string; context: string; cleared: boolean; notes: string; error?: string };
+export type TransferDraft = { dialog: "transfer-new"; from: string; to: string; amount: number | null; date: string; notes: string; error?: string };
+/** A split's draft on the entry seen from posting `from`: Add split, or Edit split (`key`). `amount` is as booked to the split: positive is money out of the account for it. */
+export type SplitDraft = { dialog: "split-new" | "split-edit"; entry: number; from: number; key?: number; ledger: string; amount: number | null; memo: string; subject: string; context: string; portions: boolean; error?: string };
+/** A portion's draft: Attribution (edit portion `index`) or Split off part (from portion `index`); `amount` unsigned. */
+export type PortionDraft = { dialog: "portion-edit" | "portion-split"; entry: number; posting: number; index: number; amount: number | null; subject: string; context: string; classified: boolean; error?: string };
+export type SettleEntryDraft = { dialog: "settle-entry"; entry: number; obligation: string; amount: number | null; error?: string };
+export type SettleObligationDraft = { dialog: "settle-obligation"; obligation: number; posting: string; amount: number | null; error?: string };
 /** Add receipt or Add document (on an entry or an obligation), or Edit (with the document's id). */
 export type DocumentDraft = { dialog: "document-new" | "document-edit"; entry?: number; obligation?: number; document?: number; path: string; title: string; notes: string; error?: string };
-export type AccountDraft = { dialog: "account-new"; name: string; kind: AccountKind; chart: string; opening: string; opened: string; arrangement: string; notes: string; error?: string };
+export type AccountDraft = { dialog: "account-new"; name: string; kind: AccountKind; chart: string; opening: number | null; opened: string; arrangement: string; notes: string; error?: string };
 export type CounterpartyDraft = { dialog: "counterparty-new"; name: string; ledger: string; subject: string; notes: string; error?: string };
-export type ObligationDraft = { dialog: "obligation-new"; direction: "receivable" | "payable"; chart: string; counterparty: string; reference: string; amount: string; due: string; context: string; notes: string; error?: string };
-export type AdjustmentDraft = { dialog: "adjustment-new"; obligation: number; amount: string; date: string; reason: string; error?: string };
-export type ChartDraft = { dialog: "chart"; id?: number; name: string; entity: string; entityName: string; error?: string };
+export type ObligationDraft = { dialog: "obligation-new"; direction: "receivable" | "payable"; chart: string; counterparty: string; reference: string; amount: number | null; due: string; context: string; notes: string; error?: string };
+export type AdjustmentDraft = { dialog: "adjustment-new"; obligation: number; amount: number | null; date: string; reason: string; error?: string };
+export type ChartDraft = { dialog: "chart"; id?: number; name: string; entity: string; entityName: string; currency: string; error?: string };
 export type LedgerDraft = { dialog: "ledger"; id?: number; chart: string; name: string; type: "income" | "expense"; parent: string; fixed: boolean; error?: string };
 export type LedgerMoveDraft = { dialog: "ledger-delete"; id: number; to: string; error?: string };
 export type Draft =
@@ -46,14 +80,16 @@ export type Draft =
 	| LedgerDraft
 	| LedgerMoveDraft;
 
-export const transactionDraft = (today: string, account = ""): TransactionDraft => ({ dialog: "transaction-new", account, counterparty: "", amount: "", date: today, category: "", subject: "", context: "", cleared: false, notes: "" });
-export const transferDraft = (today: string, from = "", to = ""): TransferDraft => ({ dialog: "transfer-new", from, to, amount: "", date: today, notes: "" });
-export const accountDraft = (today: string, chart: string): AccountDraft => ({ dialog: "account-new", name: "", kind: "checking", chart, opening: "", opened: today, arrangement: "", notes: "" });
+export const transactionDraft = (today: string, account = ""): TransactionDraft => ({ dialog: "transaction-new", account, counterparty: "", amount: null, flow: "out", flowSet: false, date: today, category: "", subject: "", context: "", cleared: false, notes: "" });
+export const transferDraft = (today: string, from = "", to = ""): TransferDraft => ({ dialog: "transfer-new", from, to, amount: null, date: today, notes: "" });
+export const accountDraft = (today: string, chart: string): AccountDraft => ({ dialog: "account-new", name: "", kind: "checking", chart, opening: null, opened: today, arrangement: "", notes: "" });
 export const counterpartyDraft = (): CounterpartyDraft => ({ dialog: "counterparty-new", name: "", ledger: "", subject: "", notes: "" });
-export const obligationDraft = (chart: string, due: string): ObligationDraft => ({ dialog: "obligation-new", direction: "receivable", chart, counterparty: "", reference: "", amount: "", due, context: "", notes: "" });
+export const obligationDraft = (chart: string, due: string): ObligationDraft => ({ dialog: "obligation-new", direction: "receivable", chart, counterparty: "", reference: "", amount: null, due, context: "", notes: "" });
 
-/** How many transactions a drawer lists; the rest are on Transactions. */
+/** How many transactions a drawer lists; the rest are on Journal entries. */
 export const RECENT_SHOWN = 10;
+/** Obligations due within this many days are "due soon". */
+export const SOON_DAYS = 7;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const words = (search: string) => search.toLowerCase().split(/\s+/).filter(Boolean);
@@ -62,23 +98,54 @@ const history = (ctx: Context, row: number, created: number): Node[] =>
 const errorText = (error?: string): Node[] => (error ? [{ type: "text", text: error, tone: "danger" }] : []);
 const idText = (id: number | string | null | undefined) => (id === null || id === undefined ? "" : String(id));
 const muted = (text: string) => ({ text, tone: "muted" as const });
-/** Placeholder amounts are written in cents: this many minor units make one of the home currency's cents. */
-const scale = (n: Pick<Names, "currency">) => 10 ** (n.currency.digits - 2);
+
+// ── typed values ────────────────────────────────────────────────────────
+
+/** An amount ToolBelt writes by the person's region, with the currency's symbol and decimals. */
+export const amount = (minor: number, code: string): TypedValue => typed.money(minor, code);
+/** An amount with "+" for money in: "+$20.00", "-$12.50". */
+export const signed = (minor: number, code: string): TypedValue => (minor > 0 ? typed.text(["+", typed.money(minor, code)]) : typed.money(minor, code));
+/** A day ToolBelt writes by the person's region. */
+export const day = (date: string): TypedValue => typed.date(date.slice(0, 10));
+/** A money field's value: minor units in the field's currency, or null when empty. */
+export const moneyValue = (minor: number | null | undefined, code: string) => (minor === null || minor === undefined ? null : { minor, currency: code });
+/** Amounts per currency, as one typed text: "$1,200.00", or "$1,200.00 and €90.00" across currencies. */
+function perCurrency(totals: Map<string, number>, sign = false, order: string[] = []): TypedValue {
+	const at = (code: string) => (order.includes(code) ? order.indexOf(code) : order.length);
+	const nonzero = [...totals].filter(([, v]) => v !== 0).sort(([a], [b]) => at(a) - at(b));
+	const list: [string, number][] = nonzero.length ? nonzero : [[[...totals.keys()][0] ?? "USD", 0]];
+	const parts: (string | TypedValue)[] = [];
+	list.forEach(([code, minor], i) => {
+		if (i) parts.push(i === list.length - 1 ? " and " : ", ");
+		parts.push(sign ? signed(minor, code) : amount(minor, code));
+	});
+	return typed.text(parts);
+}
+const add = (totals: Map<string, number>, code: string, minor: number) => totals.set(code, (totals.get(code) ?? 0) + minor);
+/** A page summary: text and typed values joined with " · ". */
+function summaryOf(items: (string | TypedValue | (string | TypedValue)[])[]): TypedValue {
+	const parts: (string | TypedValue)[] = [];
+	items.forEach((x, i) => {
+		if (i) parts.push(" · ");
+		parts.push(...(Array.isArray(x) ? x : [x]));
+	});
+	return typed.text(parts);
+}
 
 /** The first and last day of a Date filter option, as local dates, today being `today`. */
 export function dateRange(option: string, today: string): [string, string] | undefined {
 	const [y, m] = today.split("-").map(Number);
-	const day = (at: Date) => localDate(at.getTime());
+	const dayOf = (at: Date) => localDate(at.getTime());
 	const daysAgo = (n: number) => {
 		const d = new Date(`${today}T00:00:00`);
 		d.setDate(d.getDate() - n);
-		return day(d);
+		return dayOf(d);
 	};
 	switch (option) {
 		case "this-month":
-			return [day(new Date(y, m - 1, 1)), today];
+			return [dayOf(new Date(y, m - 1, 1)), today];
 		case "last-month":
-			return [day(new Date(y, m - 2, 1)), day(new Date(y, m - 1, 0))];
+			return [dayOf(new Date(y, m - 2, 1)), dayOf(new Date(y, m - 1, 0))];
 		case "30d":
 			return [daysAgo(29), today];
 		case "90d":
@@ -93,11 +160,14 @@ export function dateRange(option: string, today: string): [string, string] | und
 
 // ── what a render needs ─────────────────────────────────────────────────
 
+/** A World schedule left out because its currency isn't its chart's. */
+export type Skipped = { term: string; arrangement: string; currency: string; chart: number };
+
 /** Everything a page needs to draw names, computed once per render. */
 export type Names = {
 	m: Money;
 	w: World;
-	currency: Currency;
+	prefs: Preferences;
 	accounts: Map<number, Account>;
 	byLedger: Map<number, Account>;
 	labels: Map<number, string>;
@@ -106,25 +176,40 @@ export type Names = {
 	portions: Map<string, Portion[]>;
 	/** The obligations still owed, for settlement suggestions. */
 	open: Obligation[];
-	/** World's schedules left out for their currency, by name. */
-	otherCurrency: string[];
+	/** World's schedules left out for their currency. */
+	otherCurrency: Skipped[];
+	/** The currency code a chart keeps its books in. */
+	cur: (chart: number) => string;
+	/** The charts' currencies, in the charts' order: amounts across currencies are listed so. */
+	codes: string[];
 };
 export const namesOf = (m: Money, w: World): Names => {
 	const accounts = m.accounts();
+	const charts = m.charts();
+	const codes = new Map(charts.map((c) => [c.id, m.chartCurrency(c.id).code]));
 	return {
 		m,
 		w,
-		currency: m.currency(),
+		prefs: m.prefs(),
 		accounts: new Map(accounts.map((a) => [a.id, a])),
 		byLedger: new Map(accounts.map((a) => [a.ledger, a])),
 		labels: m.ledgerLabels(),
 		counterparties: new Map(m.counterparties().map((c) => [c.id, c])),
-		charts: new Map(m.charts().map((c) => [c.id, c])),
+		charts: new Map(charts.map((c) => [c.id, c])),
 		portions: m.allPortions(),
 		open: m.obligations().filter((o) => !o.void && m.outstanding(o) > 0),
 		otherCurrency: [],
+		cur: (chart) => codes.get(chart) ?? m.chartCurrency(chart).code,
+		codes: [...new Set(codes.values())],
 	};
 };
+
+/** An amount as plain text for searching: as the person reads it, and in plain digits ("45.20"). */
+function searchMoney(n: Names, minor: number, code: string): string {
+	const d = currency(code)?.decimals ?? 2;
+	const plainDigits = (Math.abs(minor) / 10 ** d).toFixed(d);
+	return `${moneyText(minor, code, n.prefs)}\n${plainDigits}`;
+}
 
 /** A ledger account as a split names it: an account by its name, uncategorized as none, a category by its label in its chart. */
 const ledgerWords = (n: Names, ledger: number) => {
@@ -160,6 +245,19 @@ export function transactionTitle(n: Names, s: Seen): string {
 	return s.entry.counterparty !== null ? (n.counterparties.get(s.entry.counterparty)?.name ?? L.noCounterparty) : L.noCounterparty;
 }
 
+/** What an entry was for, as the register's second line says it: its ledger account, "3 postings", or a transfer. */
+function whatFor(n: Names, s: Seen): { text: string; muted: boolean } {
+	const shape = n.m.shape(s.entry, n.byLedger);
+	if (shape === "transfer") {
+		const other = n.m.cashPostings(s.entry, n.byLedger).find((c) => c.posting.key !== s.posting.key);
+		return { text: other && other.account.chart !== s.account.chart ? `${N.Transfer} · ${chartName(n, other.account.chart)}` : N.Transfer, muted: true };
+	}
+	if (shape === "split") return { text: L.splitCount(s.entry.postings.length - 1), muted: true };
+	const other = s.entry.postings.find((p) => p.key !== s.posting.key);
+	if (!other || n.m.isUncategorized(other.ledger)) return { text: L.noCategory, muted: true };
+	return { text: n.m.ledgerLabel(other.ledger), muted: false };
+}
+
 /** An entry seen from the first of `accounts` it is on (the Account filter), else its own perspective. */
 export function seenFrom(n: Names, e: Entry, accounts: number[] = []): Seen {
 	const posting = n.m.perspective(e, accounts, n.byLedger);
@@ -177,6 +275,8 @@ export function factsOf(n: Names, s: Seen) {
 		split: shape === "split",
 		cross: shape === "transfer" && n.m.crossChart(s.entry),
 		portions: !!one && portionsOf(n, s.entry, one).length > 1,
+		// Subject, Context and Classified show with World, or when they name something in it.
+		world: n.w.connected() || (!!one && portionsOf(n, s.entry, one).some((p) => p.subject !== null || p.context !== null)),
 		category: cats.length > 0,
 		suggested: shape !== "transfer" && n.open.length > 0 && !!n.m.suggestSettlement(s.entry, n.open),
 	});
@@ -185,7 +285,7 @@ export function factsOf(n: Names, s: Seen) {
 /** The words a transaction is found by. */
 function searchText(n: Names, s: Seen): string {
 	const e = s.entry;
-	const parts = [transactionTitle(n, s), e.notes, s.account.name, amountText(s.posting.amount, n.currency), money(s.posting.amount, n.currency)];
+	const parts = [transactionTitle(n, s), e.notes, s.account.name, searchMoney(n, s.posting.amount, n.cur(s.account.chart))];
 	for (const p of e.postings) {
 		parts.push(p.memo, ledgerWords(n, p.ledger));
 		for (const x of portionsOf(n, e, p)) parts.push(portionWords(n, x));
@@ -217,7 +317,7 @@ export function visibleTransactions(n: Names, view: Pick<View, "search" | "filte
 		.filter((s) => !w.length || w.every((x) => searchText(n, s).includes(x)));
 }
 
-// ── Transactions ────────────────────────────────────────────────────────
+// ── Journal entries ─────────────────────────────────────────────────────
 
 /** An entry's or an obligation's documents: links to files where they are, each with whether it's there. */
 function documentsCard(m: Money, docs: Doc[], title: string, list: "receipts" | "documents", action: "add-receipt" | "add-document", empty: string): Node {
@@ -246,6 +346,7 @@ function documentsCard(m: Money, docs: Doc[], title: string, list: "receipts" | 
 function splitsCard(n: Names, s: Seen, facts: ReturnType<typeof factsOf>): Node {
 	const others = s.entry.postings.filter((p) => p.key !== s.posting.key);
 	const myChart = s.account.chart;
+	const code = n.cur(myChart);
 	return {
 		type: "card",
 		title: N.Postings,
@@ -260,21 +361,24 @@ function splitsCard(n: Names, s: Seen, facts: ReturnType<typeof factsOf>): Node 
 							const chart = n.m.ledger(p.ledger)?.chart ?? myChart;
 							const ps = portionsOf(n, s.entry, p);
 							const sub = [p.memo, chart !== myChart ? chartName(n, chart) : "", isCategoryType(n.m.ledger(p.ledger)?.type) ? (ps.length > 1 ? plural(ps.length, N.portion, N.portions) : portionWords(n, ps[0])) : ""].filter(Boolean).join(" · ");
-							return { id: String(p.key), title: ledgerWords(n, p.ledger), ...(sub && { subtitle: sub }), meta: money(-p.amount, n.currency, true), icon: n.byLedger.has(p.ledger) ? "arrow-left-right" : "tag", actions: ui.itemActions("splits") };
+							return { id: String(p.key), title: ledgerWords(n, p.ledger), ...(sub && { subtitle: sub }), meta: signed(-p.amount, code), icon: n.byLedger.has(p.ledger) ? "arrow-left-right" : "tag", actions: ui.itemActions("splits") };
 						}),
 					},
+					{ type: "text", text: L.splitsAddUp(s.account.name), tone: "muted" },
 				]
-			: [{ type: "text", text: `One income or expense ${N.ledger}. Add a ${N.posting} to divide it, or split off part of its ${N.attribution}.`, tone: "muted" }],
+			: [{ type: "text", text: `One payment for several things? Add a ${N.posting} for each ${N.ledger} it went to, or split off part of its ${N.attribution} to say what each part was for.`, tone: "muted" }],
 	};
 }
 
 /** Every portion of every income and expense posting: what each part was for. */
 function attributionCard(n: Names, s: Seen, facts: ReturnType<typeof factsOf>): Node {
 	const cats = categoryPostings(n, s.entry);
+	const code = n.cur(s.account.chart);
+	const open = cats.flatMap((p) => portionsOf(n, s.entry, p)).filter((x) => x.unclassified).reduce((t, x) => t - x.amount, 0);
 	return {
 		type: "card",
 		title: N.Attribution,
-		description: `What each part was for, from World: a ${N.Subject.toLowerCase()}, and a ${N.Context.toLowerCase()}: ${N.contextIs} it was part of.`,
+		description: `What each part was for (a ${N.Subject.toLowerCase()} in World) and what it was part of (a ${N.Context.toLowerCase()}: ${N.contextIs}).`,
 		children: [
 			{
 				type: "list",
@@ -285,13 +389,14 @@ function attributionCard(n: Names, s: Seen, facts: ReturnType<typeof factsOf>): 
 						id: `${p.key}:${i}`,
 						title: portionWords(n, x),
 						...(facts.split && { subtitle: ledgerWords(n, p.ledger) }),
-						meta: money(-x.amount, n.currency, true),
+						meta: signed(-x.amount, code),
 						icon: x.unclassified ? "circle-dashed" : x.subject !== null ? "box" : x.context !== null ? "handshake" : "circle-check",
 						...(x.unclassified && { tone: "muted" as const }),
 						actions: ui.itemActions("portions"),
 					})),
 				),
 			},
+			...(open ? [{ type: "text" as const, text: typed.text([signed(open, code), " still unclassified"]), tone: "muted" as const }] : []),
 		],
 	};
 }
@@ -305,27 +410,28 @@ function settlesCard(n: Names, s: Seen, ctx: Context, facts: ReturnType<typeof f
 		title: L.settles,
 		actions: [...(hit ? [ui.action("settle-suggested")] : []), ui.action("settle-transaction")],
 		children: o
-			? [{ type: "text", text: `${L.suggested} ${n.m.obligationTitle(o)}${o.context !== null ? ` (${n.w.name(o.context, o.contextName)})` : ""}: ${money(n.m.outstanding(o), n.currency)} ${L.due.toLowerCase()} ${dateWords(o.due, n.currency)}.` }]
+			? [{ type: "text", text: typed.text([`${L.suggested} ${n.m.obligationTitle(o)}${o.context !== null ? ` (${n.w.name(o.context, o.contextName)})` : ""}: `, amount(n.m.outstanding(o), n.cur(o.chart)), ` ${L.due.toLowerCase()} `, day(o.due), "."]) }]
 			: !list.length
-			? [{ type: "text", text: `Paid an invoice or a bill? Settle the ${N.obligation} with it.`, tone: "muted" }]
-			: [
-					{
-						type: "list",
-						id: "settles",
-						of: "settles",
-						items: list.map((x) => {
-							const o = n.m.obligation(x.obligation)!;
-							return { id: String(x.id), title: n.m.obligationTitle(o), subtitle: `${STATUS_LABELS[n.m.status(o)]} · ${L.due} ${dateWords(o.due, n.currency)}`, meta: money(x.amount, n.currency), icon: "badge-check", actions: ui.itemActions("settles") };
-						}),
-						...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-obligation") }),
-					},
-				],
+				? [{ type: "text", text: `Paid an invoice or a bill with it? Settle the ${N.obligation} here.`, tone: "muted" }]
+				: [
+						{
+							type: "list",
+							id: "settles",
+							of: "settles",
+							items: list.map((x) => {
+								const o = n.m.obligation(x.obligation)!;
+								return { id: String(x.id), title: n.m.obligationTitle(o), subtitle: typed.text([`${STATUS_LABELS[n.m.status(o)]} · ${L.due} `, day(o.due)]), meta: amount(x.amount, n.cur(o.chart)), icon: "badge-check", actions: ui.itemActions("settles") };
+							}),
+							...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-obligation") }),
+						},
+					],
 	};
 }
 
-function transactionRow(n: Names, s: Seen, ctx: Context, running?: Map<number, number>, receipts = 0): Row {
-	const { m, currency: c } = n;
+function transactionRow(n: Names, s: Seen, ctx: Context, month: { label: string; net?: TypedValue }, running?: Map<number, number>, receipts = 0): Row {
+	const { m } = n;
 	const e = s.entry;
+	const code = n.cur(s.account.chart);
 	const facts = factsOf(n, s);
 	const shape = m.shape(e, n.byLedger);
 	const cats = categoryPostings(n, e);
@@ -343,13 +449,14 @@ function transactionRow(n: Names, s: Seen, ctx: Context, running?: Map<number, n
 			values: {
 				from: String(out.account.id),
 				to: String(into.account.id),
-				amount: amountText(Math.abs(s.posting.amount), c),
+				amount: moneyValue(Math.abs(s.posting.amount), code),
 				date: e.date,
 				...(facts.cross && { fromBooked: idText(counters.get(out.account.chart)?.ledger), toBooked: idText(counters.get(into.account.chart)?.ledger) }),
 				cleared: s.posting.cleared,
 				notes: e.notes,
 			},
 			fields: {
+				amount: { currency: code },
 				cleared: { description: `Cleared in ${s.account.name}` },
 				notes: { markdown: true },
 				...(facts.cross && { fromBooked: { description: `In ${chartName(n, out.account.chart)}'s books` }, toBooked: { description: `In ${chartName(n, into.account.chart)}'s books` } }),
@@ -363,7 +470,8 @@ function transactionRow(n: Names, s: Seen, ctx: Context, running?: Map<number, n
 			facts,
 			values: {
 				counterparty: e.counterparty !== null ? (n.counterparties.get(e.counterparty)?.name ?? "") : "",
-				amount: amountText(s.posting.amount, c),
+				amount: moneyValue(Math.abs(s.posting.amount), code),
+				flow: s.posting.amount < 0 ? "out" : "in",
 				date: e.date,
 				...(!facts.split && { category: m.isUncategorized(other.ledger) ? "" : String(other.ledger) }),
 				...(!facts.split && !facts.portions && { subject: idText(portion?.subject), context: idText(portion?.context), classified: !!portion && !portion.unclassified }),
@@ -373,7 +481,7 @@ function transactionRow(n: Names, s: Seen, ctx: Context, running?: Map<number, n
 			},
 			fields: {
 				counterparty: { placeholder: L.noCounterparty },
-				amount: { description: facts.split ? `Negative: money out. The ${N.postings} add up to it.` : "Negative: money out" },
+				amount: { currency: code, ...(facts.split && { description: `The ${N.postings} add up to it.` }) },
 				...(!facts.split && { category: { placeholder: L.noCategory } }),
 				...(!facts.split && !facts.portions && { subject: { placeholder: n.w.connected() ? "Nothing in particular" : "World isn't connected" }, context: { placeholder: "None" } }),
 				notes: { markdown: true, placeholder: "What it was, who it was with" },
@@ -382,24 +490,17 @@ function transactionRow(n: Names, s: Seen, ctx: Context, running?: Map<number, n
 	}
 	const otherSide = facts.transfer ? m.cashPostings(e, n.byLedger).find((x) => x.posting.key !== s.posting.key) : undefined;
 	const marks = [...(s.posting.cleared ? [{ icon: "circle-check", tooltip: L.cleared }] : []), ...(receipts ? [{ icon: "paperclip", tooltip: plural(receipts, N.document, N.documents) }] : []), ...(settles ? [{ icon: "file-check", tooltip: `${L.settles} ${plural(settles, N.obligation, N.obligations)}` }] : [])];
-	const categoryCell = facts.transfer
-		? muted(facts.cross ? `${N.Transfer} · ${chartName(n, otherSide!.account.chart)}` : N.Transfer)
-		: facts.split
-			? muted(L.splitCount(e.postings.length - 1))
-			: m.isUncategorized(other.ledger)
-				? muted(L.noCategory)
-				: m.ledgerLabel(other.ledger);
+	const what = whatFor(n, s);
 	return ui.row("transactions", {
 		id: String(e.id),
-		group: [{ id: e.date.slice(0, 7), label: monthWords(e.date, n.currency), icon: "calendar" }],
+		group: [{ id: e.date.slice(0, 7), label: month.label, icon: "calendar", ...(month.net && { summary: { label: L.net, value: month.net, column: "amount" } }) }],
 		facts,
 		cells: {
-			counterparty: { text: transactionTitle(n, s), icon: facts.transfer ? "arrow-left-right" : facts.split ? "split" : "receipt", ...(e.counterparty === null && !facts.transfer && { tone: "muted" as const }), ...(marks.length && { marks }) },
-			category: categoryCell,
+			counterparty: { text: transactionTitle(n, s), sub: what.text, icon: facts.transfer ? "arrow-left-right" : facts.split ? "split" : s.posting.amount > 0 ? "arrow-down-left" : "receipt", ...(e.counterparty === null && !facts.transfer && { tone: "muted" as const }), ...(marks.length && { marks }) },
 			account: s.account.name,
-			date: dateWords(e.date, n.currency),
-			amount: { text: money(s.posting.amount, c, true), ...(s.posting.amount > 0 && { tone: "success" as const }) },
-			...(running && { balance: money(running.get(e.id) ?? 0, c) }),
+			date: day(e.date),
+			amount: { text: signed(s.posting.amount, code), ...(s.posting.amount > 0 && { tone: "success" as const }) },
+			...(running && { balance: { text: amount(running.get(e.id) ?? 0, code), ...((running.get(e.id) ?? 0) < 0 && { tone: "danger" as const }) } }),
 		},
 		pane: [
 			form,
@@ -412,7 +513,7 @@ function transactionRow(n: Names, s: Seen, ctx: Context, running?: Map<number, n
 								{
 									type: "list",
 									id: "transfer",
-									items: [{ id: String(e.id), title: otherSide.account.name, subtitle: [otherSide.posting.cleared ? L.cleared : `Not ${L.cleared.toLowerCase()}`, ...(facts.cross ? [chartName(n, otherSide.account.chart)] : [])].join(" · "), meta: money(otherSide.posting.amount, c, true), icon: accountKind(otherSide.account.kind).icon }],
+									items: [{ id: String(e.id), title: otherSide.account.name, subtitle: [otherSide.posting.cleared ? L.cleared : `Not ${L.cleared.toLowerCase()}`, ...(facts.cross ? [chartName(n, otherSide.account.chart)] : [])].join(" · "), meta: signed(otherSide.posting.amount, n.cur(otherSide.account.chart)), icon: accountKind(otherSide.account.kind).icon }],
 								},
 							],
 						} satisfies Node,
@@ -427,16 +528,23 @@ function transactionRow(n: Names, s: Seen, ctx: Context, running?: Map<number, n
 	});
 }
 
+/** The currency a draft's account books in, else the first chart's. */
+const draftCurrency = (n: Names, account: string) => n.cur(n.accounts.get(Number(account))?.chart ?? [...n.charts.keys()][0] ?? 0);
+
 function transactionDialog(d: TransactionDraft, n: Names) {
+	const code = draftCurrency(n, d.account);
+	const facts: Record<string, boolean> = n.w.connected() || d.subject || d.context ? { world: true } : {};
 	return ui.dialog("transaction-new", {
-		submit: { label: L.save },
+	submit: { label: L.save },
+	facts,
 		children: [
 			...errorText(d.error),
 			ui.form("transaction-draft", {
-				values: { account: d.account, counterparty: d.counterparty, amount: d.amount, date: d.date, category: d.category, subject: d.subject, context: d.context, cleared: d.cleared, notes: d.notes },
+			facts,
+			values: { counterparty: d.counterparty, amount: moneyValue(d.amount, code), flow: d.flow, category: d.category, date: d.date, account: d.account, subject: d.subject, context: d.context, cleared: d.cleared, notes: d.notes },
 				fields: {
 					counterparty: { placeholder: `Choose or type a ${N.counterparty}…`, autofocus: true },
-					amount: { placeholder: `${amountText(4_520 * scale(n), n.currency)} (${n.currency.code})`, description: `Money out unless the ${N.ledger} is income; "+" for money in, "-" for out.` },
+					amount: { currency: code },
 					category: { placeholder: L.noCategory },
 					subject: { placeholder: n.w.connected() ? "Nothing in particular" : "World isn't connected" },
 					context: { placeholder: "None", description: L.contextHint },
@@ -451,14 +559,20 @@ function transferDialog(d: TransferDraft, n: Names) {
 	const from = n.accounts.get(Number(d.from));
 	const to = n.accounts.get(Number(d.to));
 	const cross = from && to && from.chart !== to.chart;
+	const otherCurrency = from && to && n.cur(from.chart) !== n.cur(to.chart);
 	return ui.dialog("transfer-new", {
 		submit: { label: L.save },
-		...(cross && { description: `Between ${chartName(n, from.chart)} and ${chartName(n, to.chart)}: each books it as Between charts. Change that in its drawer (a salary: Salaries and Salary).` }),
-		children: [...errorText(d.error), ui.form("transfer-draft", { values: { from: d.from, to: d.to, amount: d.amount, date: d.date, notes: d.notes }, fields: { amount: { placeholder: `${amountText(50_000 * scale(n), n.currency)} (${n.currency.code})`, autofocus: true }, notes: { markdown: true } } })],
+		...(otherCurrency
+			? { description: `${from.name} is in ${n.cur(from.chart)}, ${to.name} in ${n.cur(to.chart)}: moving money between currencies comes later.` }
+			: cross && { description: `Between ${chartName(n, from.chart)} and ${chartName(n, to.chart)}: each books it as Between charts. Change that in its drawer (a salary: Salaries and Salary).` }),
+		children: [...errorText(d.error), ui.form("transfer-draft", { values: { from: d.from, to: d.to, amount: moneyValue(d.amount, draftCurrency(n, d.from)), date: d.date, notes: d.notes }, fields: { amount: { currency: draftCurrency(n, d.from), autofocus: true }, notes: { markdown: true } } })],
 	});
 }
 
 function splitDialog(d: SplitDraft, n: Names) {
+	const e = n.m.entry(d.entry);
+	const from = e?.postings.find((p) => p.key === d.from);
+	const code = n.cur(from ? (n.m.ledger(from.ledger)?.chart ?? 0) : 0);
 	return ui.dialog(d.dialog, {
 		facts: { ...(d.portions && { portions: true }) },
 		submit: { label: L.save },
@@ -466,31 +580,33 @@ function splitDialog(d: SplitDraft, n: Names) {
 			...errorText(d.error),
 			ui.form("split-draft", {
 				facts: { ...(d.portions && { portions: true }) },
-				values: { ledger: d.ledger, amount: d.amount, memo: d.memo, ...(!d.portions && { subject: d.subject, context: d.context }) },
-				fields: { ledger: { placeholder: `A ${N.ledger}, or a ${N.account}…`, autofocus: d.dialog === "split-new" }, amount: { placeholder: `${amountText(3_000 * scale(n), n.currency)} (${n.currency.code})`, description: `Unsigned: money out of the ${N.account} for it; "+" for money in.` }, ...(!d.portions && { subject: { placeholder: "Nothing in particular" }, context: { placeholder: "None", description: L.contextHint } }) },
+				values: { ledger: d.ledger, amount: moneyValue(d.amount, code), memo: d.memo, ...(!d.portions && { subject: d.subject, context: d.context }) },
+				fields: { ledger: { placeholder: `A ${N.ledger}, or a ${N.account}…`, autofocus: d.dialog === "split-new" }, amount: { currency: code, description: "What went to it, the same way as the rest; negative for money back." }, ...(!d.portions && { subject: { placeholder: "Nothing in particular" }, context: { placeholder: "None", description: L.contextHint } }) },
 			}),
 		],
 	});
 }
 
 function portionDialog(d: PortionDraft, n: Names) {
+	const p = n.m.entry(d.entry)?.postings.find((x) => x.key === d.posting);
+	const code = n.cur(p ? (n.m.ledger(p.ledger)?.chart ?? 0) : 0);
 	return ui.dialog(d.dialog, {
 		submit: { label: L.save },
 		...(d.dialog === "portion-split" && { description: `The part split off comes out of the ${N.portion} it splits.` }),
 		children: [
 			...errorText(d.error),
 			ui.form("portion-draft", {
-				values: { amount: d.amount, subject: d.subject, context: d.context, classified: d.classified },
-				fields: { amount: { placeholder: n.currency.code, autofocus: d.dialog === "portion-split" }, subject: { placeholder: "Nothing in particular" }, context: { placeholder: "None", description: L.contextHint }, classified: { description: "Off: nobody has said yet." } },
+				values: { amount: moneyValue(d.amount, code), subject: d.subject, context: d.context, classified: d.classified },
+				fields: { amount: { currency: code, autofocus: d.dialog === "portion-split" }, subject: { placeholder: "Nothing in particular" }, context: { placeholder: "None", description: L.contextHint }, classified: { description: "Off: nobody has said yet." } },
 			}),
 		],
 	});
 }
 
 /** An open obligation as settling choices name it: its title, due day and what's outstanding. */
-export const obligationChoice = (n: Names, o: Obligation) => `${n.m.obligationTitle(o)} · due ${dateWords(o.due, n.currency)} · ${money(n.m.outstanding(o), n.currency)}`;
+export const obligationChoice = (n: Names, o: Obligation) => `${n.m.obligationTitle(o)} · due ${n.m.day(o.due)} · ${n.m.moneyIn(o.chart, n.m.outstanding(o))}`;
 /** A cash posting as settling choices name it: its day, title, amount and account. */
-export const postingChoice = (n: Names, c: { entry: Entry; posting: Posting; account: Account }) => `${dateWords(c.entry.date, n.currency)} · ${transactionTitle(n, c)} · ${money(c.posting.amount, n.currency, true)} · ${c.account.name}`;
+export const postingChoice = (n: Names, c: { entry: Entry; posting: Posting; account: Account }) => `${n.m.day(c.entry.date)} · ${transactionTitle(n, c)} · ${n.m.moneyIn(c.account.chart, c.posting.amount, true)} · ${c.account.name}`;
 
 /** Whether a cash posting can pay an obligation: its chart, money in for a receivable and out for a payable. */
 const pays = (n: Names, o: Obligation, c: { posting: Posting; account: Account }) => c.account.chart === o.chart && Math.sign(c.posting.amount) === (n.m.direction(o) === "receivable" ? 1 : -1);
@@ -529,13 +645,14 @@ function settleEntryDialog(d: SettleEntryDraft, n: Names) {
 	const all = openObligations(n);
 	const fits = all.filter((x) => cash.some((c) => pays(n, x.obligation, c)));
 	const options = [...fits, ...all.filter((x) => !fits.includes(x))].map((x) => ({ value: x.id, label: x.label }));
+	const code = n.cur(cash[0]?.account.chart ?? 0);
 	return ui.dialog("settle-entry", {
 		submit: { label: L.save },
 		children: [
 			...errorText(d.error),
 			ui.form("settle-entry-draft", {
-				values: { obligation: d.obligation, amount: d.amount },
-				fields: { obligation: { options, placeholder: fits.length ? `Choose the ${N.obligation}…` : `No open ${N.obligation} this can settle` }, amount: { placeholder: `What's outstanding (${n.currency.code})` } },
+				values: { obligation: d.obligation, amount: moneyValue(d.amount, code) },
+				fields: { obligation: { options, placeholder: fits.length ? `Choose the ${N.obligation}…` : `No open ${N.obligation} this can settle` }, amount: { currency: code, placeholder: "What's outstanding", description: `Empty: what's outstanding, or what's left of this ${N.entry}.` } },
 			}),
 		],
 	});
@@ -550,13 +667,13 @@ function documentDialog(d: DocumentDraft) {
 			...errorText(d.error),
 			ui.form("document-draft", {
 				values: { path: d.path, title: d.title, notes: d.notes },
-				fields: { path: { placeholder: d.obligation !== undefined ? "~/Documents/Invoices/INV-2231.pdf" : "~/Documents/Receipts/Groceries.pdf", autofocus: d.dialog === "document-new" }, title: { placeholder: d.path.trim() ? fileName(d.path.trim()) : "The file's name" } },
+				fields: { path: { placeholder: d.obligation !== undefined ? "~/Documents/Invoices/INV-2231.pdf" : "~/Documents/Receipts/Groceries.pdf", autofocus: d.dialog === "document-new", description: "Finder: select the file, hold ⌥ and choose Copy as Pathname." }, title: { placeholder: d.path.trim() ? fileName(d.path.trim()) : "The file's name" } },
 			}),
 		],
 	});
 }
 
-/** The dialogs Transactions shows. */
+/** The dialogs Journal entries shows. */
 function transactionDialogs(draft: Draft | undefined, n: Names): { dialog?: Dialog } {
 	if (draft?.dialog === "transaction-new") return { dialog: transactionDialog(draft, n) };
 	if (draft?.dialog === "transfer-new") return { dialog: transferDialog(draft, n) };
@@ -568,18 +685,39 @@ function transactionDialogs(draft: Draft | undefined, n: Names): { dialog?: Dial
 }
 
 export function transactionsPage(n: Names, view: View, ctx: Context, draft: Draft | undefined): Node {
-	const { m, currency: c } = n;
+	const { m } = n;
 	const all = m.entries();
 	const shown = visibleTransactions(n, view);
 	const only = (view.filters.account ?? []).length === 1 ? n.accounts.get(Number(view.filters.account![0])) : undefined;
 	const running = only ? m.runningBalances(only.id) : undefined;
 	const receipts = m.receiptCounts();
-	// Money in and out of what's shown: a transfer between two accounts moves nothing, unless one is filtered.
-	const counted = shown.filter((s) => !(m.shape(s.entry, n.byLedger) === "transfer" && !only));
-	const into = counted.filter((s) => s.posting.amount > 0).reduce((t, s) => t + s.posting.amount, 0);
-	const out = counted.filter((s) => s.posting.amount < 0).reduce((t, s) => t + s.posting.amount, 0);
+	// Money in and out of what's shown, per currency: a transfer between two accounts moves nothing, unless one is filtered.
+	const into = new Map<string, number>();
+	const out = new Map<string, number>();
+	const months = new Map<string, Map<string, number>>();
+	for (const s of shown) {
+		const code = n.cur(s.account.chart);
+		const month = months.get(s.entry.date.slice(0, 7)) ?? (months.set(s.entry.date.slice(0, 7), new Map()), months.get(s.entry.date.slice(0, 7))!);
+		add(month, code, s.posting.amount);
+		if (m.shape(s.entry, n.byLedger) === "transfer" && !only) continue;
+		add(s.posting.amount > 0 ? into : out, code, s.posting.amount);
+	}
+	const shownCodes = new Set(shown.map((s) => n.cur(s.account.chart)));
+	for (const c of shownCodes) {
+		if (!into.has(c)) into.set(c, 0);
+		if (!out.has(c)) out.set(c, 0);
+	}
+	if (!shownCodes.size) {
+		const code = n.cur([...n.charts.keys()][0] ?? 0);
+		into.set(code, 0);
+		out.set(code, 0);
+	}
 	const balance = only ? m.balance(only.id) : undefined;
-	const summary = [plural(shown.length, N.entry, N.entries), ...(balance ? [`${L.balance} ${money(balance.balance, c)}`, `${L.cleared} ${money(balance.cleared, c)}`] : [`In ${money(into, c)}`, `Out ${money(out, c)}`])].join(" · ");
+	const onlyCode = only ? n.cur(only.chart) : "";
+	const summary = summaryOf([
+		plural(shown.length, N.entry, N.entries),
+		...(balance ? [[`${L.balance} `, amount(balance.balance, onlyCode)], [`${L.cleared} `, amount(balance.cleared, onlyCode)]] : [["In ", perCurrency(into, false, n.codes)], ["Out ", perCurrency(out, false, n.codes)]]),
+	]);
 	const count = (keys: (e: Entry) => (number | null)[]) => {
 		const counts = new Map<string, number>();
 		for (const e of all) for (const k of new Set(keys(e))) if (k !== null) counts.set(String(k), (counts.get(String(k)) ?? 0) + 1);
@@ -589,6 +727,8 @@ export function transactionsPage(n: Names, view: View, ctx: Context, draft: Draf
 	const dateCounts = Object.fromEntries(DATE_RANGES.map((r) => [r.value, { count: all.filter((e) => { const [a, b] = dateRange(r.value, today)!; return e.date >= a && e.date <= b; }).length }]));
 	const filtered = !!view.search.trim() || Object.values(view.filters).some((v) => v.length);
 	const unclassifiedCount = all.filter((e) => m.unclassifiedIn(e, n.portions)).length;
+	// Each month's net, in its header's Amount column, when the month is in one currency.
+	const monthOf = new Map([...months].map(([k, totals]) => [k, { label: monthWords(`${k}-01`), ...(totals.size === 1 && { net: signed([...totals.values()][0], [...totals.keys()][0]) }) }]));
 	return {
 		type: "page",
 		search: { placeholder: `Search ${N.entries}` },
@@ -602,28 +742,31 @@ export function transactionsPage(n: Names, view: View, ctx: Context, draft: Draf
 		],
 		summary,
 		children: [
-			...(!n.accounts.size ? [{ type: "text", text: `Add a ${N.account} on ${N.Accounts} first: every ${N.entry} is on one.`, tone: "muted" } satisfies Node] : []),
 			{
 				type: "table",
 				id: "transactions",
 				columns: [
-					{ key: "counterparty", title: L.counterparty, grow: true, minWidth: 200 },
-					{ key: "category", title: L.category, width: 160, optional: true, priority: 9 },
-					{ key: "account", title: L.account, width: 140, optional: true, priority: 10 },
-					{ key: "date", title: L.date, width: 120 },
-					{ key: "amount", title: L.amount, align: "right", width: 120 },
-					...(running ? [{ key: "balance", title: L.balance, align: "right" as const, width: 120, optional: true }] : []),
+					// On a narrow screen the account goes first, then the running balance, then the date: the amount stays.
+					{ key: "counterparty", title: L.counterparty, grow: true, minWidth: 150 },
+					{ key: "account", title: L.account, width: 150, optional: true, priority: 10 },
+					{ key: "date", title: L.date, width: 108, priority: 5 },
+					{ key: "amount", title: L.amount, align: "right", width: 116, priority: 1 },
+					...(running ? [{ key: "balance", title: L.balance, align: "right" as const, width: 116, optional: true, priority: 7 }] : []),
 				],
 				actions: ui.rowActions("transactions"),
-				rows: shown.map((s) => transactionRow(n, s, ctx, running, receipts.get(s.entry.id) ?? 0)),
-				empty: filtered ? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" } : { title: `No ${N.entries} yet`, description: `Press N to add what you spent or received, T to move money between ${N.accounts}.`, icon: "receipt" },
+				rows: shown.map((s) => transactionRow(n, s, ctx, monthOf.get(s.entry.date.slice(0, 7))!, running, receipts.get(s.entry.id) ?? 0)),
+				empty: !n.accounts.size
+					? { title: `Add a ${N.account} first`, description: `Every ${N.entry} moves money in or out of one. On ${N.Accounts}, press N for your checking account, a card or cash.`, icon: "landmark" }
+					: filtered
+						? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" }
+						: { title: `No ${N.entries} yet`, description: `Press N to record what you spent or received, T to move money between ${N.accounts}.`, icon: "receipt" },
 			},
 		],
 		...transactionDialogs(draft, n),
 	};
 }
 
-// ── Accounts ────────────────────────────────────────────────────────────
+// ── Financial accounts ──────────────────────────────────────────────────
 
 /** A list of transactions, newest first, for an account's or a counterparty's drawer. */
 function recentCard(n: Names, list: Seen[], ctx: Context, title: string, empty: string, actions: ReturnType<typeof ui.action>[] = [], description?: string): Node {
@@ -640,10 +783,8 @@ function recentCard(n: Names, list: Seen[], ctx: Context, title: string, empty: 
 						type: "list",
 						id: "recent",
 						items: shown.map((s) => {
-							const shape = n.m.shape(s.entry, n.byLedger);
-							const other = s.entry.postings.find((p) => p.key !== s.posting.key)!;
-							const what = shape === "simple" ? ledgerWords(n, other.ledger) : shape === "split" ? L.splitCount(s.entry.postings.length - 1) : "";
-							return { id: String(s.entry.id), title: transactionTitle(n, s), subtitle: [dateWords(s.entry.date, n.currency), what].filter(Boolean).join(" · "), meta: money(s.posting.amount, n.currency, true), icon: shape === "transfer" ? "arrow-left-right" : "receipt" };
+							const what = whatFor(n, s);
+							return { id: String(s.entry.id), title: transactionTitle(n, s), subtitle: typed.text([day(s.entry.date), ` · ${what.text}`]), meta: signed(s.posting.amount, n.cur(s.account.chart)), icon: n.m.shape(s.entry, n.byLedger) === "transfer" ? "arrow-left-right" : s.posting.amount > 0 ? "arrow-down-left" : "receipt" };
 						}),
 						...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-transaction") }),
 					},
@@ -652,30 +793,30 @@ function recentCard(n: Names, list: Seen[], ctx: Context, title: string, empty: 
 	};
 }
 
-function accountRow(n: Names, a: Account, ctx: Context, balances: ReturnType<Money["balances"]>): Row {
-	const { m, currency: c } = n;
+function accountRow(n: Names, a: Account, ctx: Context, balances: ReturnType<Money["balances"]>, total?: TypedValue): Row {
+	const { m } = n;
+	const code = n.cur(a.chart);
 	const b = balances.get(a.id) ?? { balance: 0, cleared: 0, count: 0 };
 	const kind = accountKind(a.kind);
 	const facts = accountFacts(a, b.count > 0);
 	const chart = n.charts.get(a.chart);
 	return ui.row("accounts", {
 		id: String(a.id),
-		group: [{ id: String(a.chart), label: chart ? `${chart.name}` : "—", icon: "book-open" }],
+		group: [{ id: String(a.chart), label: chart ? (n.codes.length > 1 ? `${chart.name} · ${code}` : chart.name) : "—", icon: "book-open", ...(total && { summary: { label: L.total, value: total, column: "balance" } }) }],
 		facts,
 		cells: {
-			name: { text: a.name, icon: kind.icon, ...(a.archived && { tone: "muted" as const }) },
-			kind: kindLabel(a.kind),
-			cleared: { text: money(b.cleared, c), ...(b.cleared < 0 && { tone: "danger" as const }) },
-			balance: { text: money(b.balance, c), ...(b.balance < 0 && { tone: "danger" as const }) },
+			name: { text: a.name, icon: kind.icon, sub: kindLabel(a.kind), ...(a.archived && { tone: "muted" as const }) },
+			cleared: { text: amount(b.cleared, code), ...(b.cleared < 0 ? { tone: "danger" as const } : b.cleared === b.balance && { tone: "muted" as const }) },
+			balance: { text: amount(b.balance, code), ...(b.balance < 0 && { tone: "danger" as const }) },
 		},
 		pane: [
 			ui.form("account", {
 				appearance: "inline",
 				facts,
-				values: { name: a.name, kind: a.kind, chart: String(a.chart), opening: amountText(m.opening(a.id), c), opened: a.opened, arrangement: idText(a.arrangement), notes: a.notes },
+				values: { name: a.name, kind: a.kind, chart: String(a.chart), opening: moneyValue(m.opening(a.id), code), opened: a.opened, arrangement: idText(a.arrangement), notes: a.notes },
 				fields: {
 					name: { heading: true, placeholder: L.name },
-					opening: { description: "Negative for what is owed" },
+					opening: { currency: code, description: "Negative for what is owed" },
 					chart: { description: b.count ? `It has ${N.entries}: it stays in this ${N.chart}.` : `Whose books it is in.` },
 					arrangement: { placeholder: n.w.connected() ? "None" : a.arrangement !== null ? n.w.name(a.arrangement, a.arrangementName) : "World isn't connected" },
 					notes: { markdown: true, placeholder: "Account number, branch, what it's for" },
@@ -684,8 +825,8 @@ function accountRow(n: Names, a: Account, ctx: Context, balances: ReturnType<Mon
 			{
 				type: "stats",
 				items: [
-					{ label: L.balance, value: money(b.balance, c), ...(b.balance < 0 && { tone: "danger" as const }) },
-					{ label: L.cleared, value: money(b.cleared, c), hint: b.balance === b.cleared ? "Everything cleared" : `${money(b.balance - b.cleared, c, true)} not cleared` },
+					{ label: L.balance, value: amount(b.balance, code), ...(b.balance < 0 && { tone: "danger" as const }) },
+					{ label: L.cleared, value: amount(b.cleared, code), hint: b.balance === b.cleared ? "Everything cleared" : `${moneyText(b.balance - b.cleared, code, n.prefs, true)} not cleared` },
 				],
 			},
 			recentCard(n, m.entriesOf(a.id).map((e) => seenFrom(n, e, [a.id])), ctx, N.Entries, `No ${N.entries} yet. Filter ${N.Entries} by this ${N.account} to see its running balance.`, a.archived ? [] : [ui.action("account-transaction")], plural(b.count, N.entry, N.entries)),
@@ -695,20 +836,21 @@ function accountRow(n: Names, a: Account, ctx: Context, balances: ReturnType<Mon
 }
 
 function accountDialog(d: AccountDraft, n: Names) {
+	const code = n.cur(Number(d.chart));
 	return ui.dialog("account-new", {
 		submit: { label: L.save },
 		children: [
 			...errorText(d.error),
 			ui.form("account-draft", {
-				values: { name: d.name, kind: d.kind, chart: d.chart, opening: d.opening, opened: d.opened, arrangement: d.arrangement, notes: d.notes },
-				fields: { name: { placeholder: "Everyday checking, Visa card, Wallet…", autofocus: true }, opening: { placeholder: `${amountText(0, n.currency)} (${n.currency.code})`, description: "What was in it on the day it opened; negative for what is owed." }, arrangement: { placeholder: "None" }, notes: { markdown: true } },
+				values: { name: d.name, kind: d.kind, chart: d.chart, opening: moneyValue(d.opening, code), opened: d.opened, arrangement: d.arrangement, notes: d.notes },
+				fields: { name: { placeholder: "Everyday checking, Visa card, Wallet…", autofocus: true }, chart: { description: `Its amounts are in the ${N.chart}'s currency (${code}).` }, opening: { currency: code, description: "What was in it on the day you start; negative for what is owed." }, arrangement: { placeholder: "None" }, notes: { markdown: true } },
 			}),
 		],
 	});
 }
 
 export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | undefined): Node {
-	const { m, currency: c } = n;
+	const { m } = n;
 	const all = [...n.accounts.values()];
 	const balances = m.balances();
 	const archived = (view.filters.archived ?? []).includes(ARCHIVED);
@@ -720,7 +862,12 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 	const countBy = (key: (a: Account) => string) => Object.fromEntries([...new Set(pool.map(key))].map((k) => [k, { count: pool.filter((a) => key(a) === k).length }]));
 	const filtered = !!view.search.trim() || kinds.length > 0 || charts.length > 0;
 	const shownCharts = [...n.charts.values()].filter((ch) => shown.some((a) => a.chart === ch.id));
-	const summary = archived ? plural(shown.length, `archived ${N.account}`, `archived ${N.accounts}`) : [plural(shown.length, N.account, N.accounts), ...shownCharts.map((ch) => `${ch.name} ${money(totals.get(ch.id)?.balance ?? 0, c)}`)].join(" · ");
+	const chartTotal = new Map(shownCharts.map((ch) => [ch.id, amount(totals.get(ch.id)?.balance ?? 0, n.cur(ch.id))]));
+	const summary = archived
+		? plural(shown.length, `archived ${N.account}`, `archived ${N.accounts}`)
+		: shownCharts.length === 1
+			? summaryOf([plural(shown.length, N.account, N.accounts), [`${L.total} `, chartTotal.get(shownCharts[0].id)!]])
+			: plural(shown.length, N.account, N.accounts);
 	return {
 		type: "page",
 		search: { placeholder: `Search ${N.accounts}` },
@@ -733,17 +880,16 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 				id: "accounts",
 				columns: [
 					{ key: "name", title: L.account, grow: true, minWidth: 160 },
-					{ key: "kind", title: L.kind, width: 120, optional: true },
-					{ key: "cleared", title: L.cleared, align: "right", width: 130, optional: true },
-					{ key: "balance", title: L.balance, align: "right", width: 130 },
+					{ key: "cleared", title: L.cleared, align: "right", width: 124, optional: true, priority: 5 },
+					{ key: "balance", title: L.balance, align: "right", width: 124, priority: 1 },
 				],
 				actions: ui.rowActions("accounts"),
-				rows: shown.map((a) => accountRow(n, a, ctx, balances)),
+				rows: shown.map((a) => accountRow(n, a, ctx, balances, archived ? undefined : chartTotal.get(a.chart))),
 				empty: filtered
 					? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" }
 					: archived
-						? { title: "Nothing archived", icon: "archive" }
-						: { title: `No ${N.accounts} yet`, description: "Your checking and savings accounts, credit cards, cash and loans, each with what was in it when you start.", icon: "landmark" },
+						? { title: "Nothing archived", description: `Archive a closed ${N.account} to keep its ${N.entries} out of the way.`, icon: "archive" }
+						: { title: `No ${N.accounts} yet`, description: "Press N for your checking and savings accounts, credit cards, cash and loans, each with what was in it the day you start.", icon: "landmark" },
 			},
 		],
 		...(draft?.dialog === "account-new" && { dialog: accountDialog(draft, n) }),
@@ -763,7 +909,7 @@ function obligationsCard(n: Names, list: Obligation[], ctx: Context): Node {
 					{
 						type: "list",
 						id: "obligations",
-						items: list.map((o) => ({ id: String(o.id), title: o.reference || DIRECTION_LABELS[n.m.direction(o)], subtitle: `${STATUS_LABELS[n.m.status(o)]} · ${L.due} ${dateWords(o.due, n.currency)}`, meta: money(n.m.outstanding(o), n.currency), icon: n.m.direction(o) === "receivable" ? "arrow-down-left" : "arrow-up-right" })),
+						items: list.map((o) => ({ id: String(o.id), title: o.reference || DIRECTION_LABELS[n.m.direction(o)], subtitle: typed.text([`${STATUS_LABELS[n.m.status(o)]} · ${L.due} `, day(o.due)]), meta: amount(n.m.outstanding(o), n.cur(o.chart)), icon: n.m.direction(o) === "receivable" ? "arrow-down-left" : "arrow-up-right" })),
 						...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-obligation") }),
 					},
 				],
@@ -775,19 +921,18 @@ function counterpartyRow(n: Names, p: Counterparty, ctx: Context, entries: Entry
 	return ui.row("counterparties", {
 		id: String(p.id),
 		cells: {
-			name: { text: p.name, icon: "store" },
-			ledger: p.ledger !== null ? (n.labels.get(p.ledger) ?? null) : null,
+			name: { text: p.name, icon: subject ? "user" : "store", sub: p.ledger !== null ? (n.labels.get(p.ledger) ?? L.noDefault) : L.noDefault },
 			subject: subject || null,
 			count: entries.length,
-			last: entries[0] ? dateWords(entries[0].date, n.currency) : null,
+			last: entries[0] ? day(entries[0].date) : null,
 		},
 		pane: [
 			ui.form("counterparty", {
 				appearance: "inline",
 				values: { name: p.name, ledger: idText(p.ledger), subject: idText(p.subject), notes: p.notes },
-				fields: { name: { heading: true, placeholder: L.name }, ledger: { placeholder: "None" }, subject: { placeholder: n.w.connected() ? "None" : "World isn't connected" }, notes: { markdown: true, placeholder: "Who they are, account numbers" } },
+				fields: { name: { heading: true, placeholder: L.name }, ledger: { placeholder: "None", description: `Picking them fills in this ${N.ledger}.` }, subject: { placeholder: n.w.connected() ? "None" : "World isn't connected" }, notes: { markdown: true, placeholder: "Who they are, account numbers" } },
 			}),
-			recentCard(n, entries.map((e) => seenFrom(n, e)), ctx, N.Entries, `No ${N.entries} with them yet.`),
+			recentCard(n, entries.map((e) => seenFrom(n, e)), ctx, N.Entries, `No ${N.entries} with them yet.`, [], plural(entries.length, N.entry, N.entries)),
 			obligationsCard(n, n.m.obligationsWith(p.id), ctx),
 			...history(ctx, p.id, p.created),
 		],
@@ -797,12 +942,13 @@ function counterpartyRow(n: Names, p: Counterparty, ctx: Context, entries: Entry
 function counterpartyDialog(d: CounterpartyDraft) {
 	return ui.dialog("counterparty-new", {
 		submit: { label: L.save },
-		children: [...errorText(d.error), ui.form("counterparty-draft", { values: { name: d.name, ledger: d.ledger, subject: d.subject, notes: d.notes }, fields: { name: { placeholder: "Greenleaf Market, Employer Ltd…", autofocus: true }, ledger: { placeholder: "None" }, subject: { placeholder: "None" }, notes: { markdown: true } } })],
+		children: [...errorText(d.error), ui.form("counterparty-draft", { values: { name: d.name, ledger: d.ledger, subject: d.subject, notes: d.notes }, fields: { name: { placeholder: "Greenleaf Market, Employer Ltd…", autofocus: true }, ledger: { placeholder: "None", description: `Picking them in a ${N.entry} fills in this ${N.ledger}.` }, subject: { placeholder: "None" }, notes: { markdown: true } } })],
 	});
 }
 
 export function counterpartiesPage(n: Names, view: View, ctx: Context, draft: Draft | undefined): Node {
 	const byCounterparty = new Map<number, Entry[]>();
+	const linked = [...n.counterparties.values()].some((p) => p.subject !== null);
 	for (const e of n.m.entries()) if (e.counterparty !== null) byCounterparty.set(e.counterparty, [...(byCounterparty.get(e.counterparty) ?? []), e]);
 	const shown = [...n.counterparties.values()].filter((p) => words(view.search).every((w) => `${p.name}\n${p.ledger !== null ? n.labels.get(p.ledger) : ""}\n${p.subject !== null ? n.w.name(p.subject, p.subjectName) : ""}\n${p.notes}`.toLowerCase().includes(w)));
 	return {
@@ -816,28 +962,46 @@ export function counterpartiesPage(n: Names, view: View, ctx: Context, draft: Dr
 				id: "counterparties",
 				columns: [
 					{ key: "name", title: L.counterparty, grow: true, minWidth: 160 },
-					{ key: "ledger", title: L.defaultLedger, width: 170, optional: true },
-					{ key: "subject", title: L.worldThing, width: 150, optional: true, priority: 9 },
-					{ key: "count", title: N.Entries, align: "right", width: 110, optional: true },
-					{ key: "last", title: L.lastUsed, width: 120, optional: true },
+					...(linked ? [{ key: "subject", title: L.worldThing, width: 160, optional: true, priority: 9 }] : []),
+					{ key: "count", title: N.Entries, align: "right", width: 128, optional: true, priority: 7 },
+					{ key: "last", title: L.lastUsed, width: 116, priority: 5 },
 				],
 				actions: ui.rowActions("counterparties"),
 				rows: shown.map((p) => counterpartyRow(n, p, ctx, byCounterparty.get(p.id) ?? [])),
-				empty: view.search.trim() ? { title: "Nothing matches", description: "Try other words.", icon: "search" } : { title: `No ${N.counterparties} yet`, description: `Who money goes to or comes from. Typing a new name in a ${N.entry}'s ${N.Counterparty} adds one.`, icon: "store" },
+				empty: view.search.trim() ? { title: "Nothing matches", description: "Try other words.", icon: "search" } : { title: `No ${N.counterparties} yet`, description: `Who money goes to or comes from. Press N, or type a new name in a ${N.entry}'s ${N.Counterparty}.`, icon: "store" },
 			},
 		],
 		...(draft?.dialog === "counterparty-new" && { dialog: counterpartyDialog(draft) }),
 	};
 }
 
-// ── Obligations ─────────────────────────────────────────────────────────
+// ── Monetary obligations ────────────────────────────────────────────────
 
 const STATUS_TONES = { open: undefined, partly: "warning", paid: "success", overdue: "danger", void: "muted" } as const;
 /** Without a Status filter, the obligations still owed. */
 const OWED = ["open", "partly", "overdue"];
 
-function obligationRow(n: Names, o: Obligation, ctx: Context): Row {
-	const { m, currency: c } = n;
+/** Where an obligation stands, as its group says it: overdue, due within `SOON_DAYS`, later, settled or void. */
+export type Urgency = "overdue" | "soon" | "later" | "paid" | "void";
+const URGENCY_ORDER: Urgency[] = ["overdue", "soon", "later", "paid", "void"];
+export function urgencyOf(status: ObligationStatus, due: string, today: string): Urgency {
+	if (status === "void") return "void";
+	if (status === "paid") return "paid";
+	if (status === "overdue") return "overdue";
+	return daysBetween(today, due) <= SOON_DAYS ? "soon" : "later";
+}
+/** How a due day reads beside it: "in 5 days", "today", "3 days overdue". */
+export function dueWords(due: string, today: string): string {
+	const d = daysBetween(today, due);
+	if (d === 0) return "Due today";
+	if (d === 1) return "Due tomorrow";
+	if (d > 1) return `In ${d} days`;
+	return d === -1 ? "1 day overdue" : `${-d} days overdue`;
+}
+
+function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgency; label: string; total?: TypedValue }): Row {
+	const { m } = n;
+	const code = n.cur(o.chart);
 	const status = m.status(o);
 	const outstanding = m.outstanding(o);
 	const settlements = m.settlementsOf(o.id);
@@ -845,33 +1009,40 @@ function obligationRow(n: Names, o: Obligation, ctx: Context): Row {
 	const facts = obligationFacts(o, settlements.length > 0, status === "paid");
 	const counterparty = n.counterparties.get(m.counterpartyOf(o));
 	const direction = m.direction(o);
+	const owed = status === "open" || status === "partly" || status === "overdue";
+	const settledSum = settlements.reduce((t, s) => t + s.amount, 0);
 	return ui.row("obligations", {
 		id: String(o.id),
-		...(n.charts.size > 1 && { group: [{ id: String(o.chart), label: chartName(n, o.chart), icon: "book-open" }] }),
+		group: [{ id: group.id, label: group.label, icon: group.id === "overdue" ? "alarm-clock" : group.id === "soon" ? "clock" : group.id === "later" ? "calendar" : group.id === "paid" ? "badge-check" : "ban", ...(group.total && { summary: { label: L.outstanding, value: group.total, column: "outstanding" } }) }],
 		facts,
 		cells: {
-			title: { text: m.obligationTitle(o), icon: direction === "receivable" ? "arrow-down-left" : "arrow-up-right", ...(o.void && { tone: "muted" as const }), ...(o.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }) },
-			context: o.context !== null ? n.w.name(o.context, o.contextName) : null,
-			direction: DIRECTION_LABELS[direction],
-			due: { text: dateWords(o.due, n.currency), ...(status === "overdue" && { tone: "danger" as const }) },
-			amount: money(o.amount, c),
-			outstanding: { text: money(outstanding, c), ...(outstanding === 0 && { tone: "muted" as const }) },
+			title: {
+				text: m.obligationTitle(o),
+				// Which way and how soon first: on a phone the Due column gives way, and this line stays.
+				sub: [DIRECTION_LABELS[direction], ...(owed ? [dueWords(o.due, m.today())] : []), ...(o.context !== null ? [n.w.name(o.context, o.contextName)] : []), ...(n.charts.size > 1 ? [chartName(n, o.chart)] : [])].join(" · "),
+				icon: direction === "receivable" ? "arrow-down-left" : "arrow-up-right",
+				...(o.void && { tone: "muted" as const }),
+				...(o.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }),
+			},
+			due: { text: day(o.due), ...(status === "overdue" && { tone: "danger" as const }) },
+			amount: amount(o.amount, code),
+			outstanding: { text: amount(outstanding, code), ...(outstanding === 0 ? { tone: "muted" as const } : status === "overdue" && { tone: "danger" as const }) },
 			status: { text: STATUS_LABELS[status], ...(STATUS_TONES[status] && { tone: STATUS_TONES[status] }) },
 		},
 		pane: [
 			ui.form("obligation", {
 				appearance: "inline",
 				facts,
-				values: { direction, chart: String(o.chart), counterparty: counterparty?.name ?? "", reference: o.reference, amount: amountText(o.amount, c), due: o.due, context: idText(o.context), notes: o.notes },
-				fields: { reference: { placeholder: "INV-2231, December rent" }, context: { placeholder: n.w.connected() ? "None" : o.context !== null ? n.w.name(o.context, o.contextName) : "World isn't connected" }, notes: { markdown: true } },
+				values: { direction, chart: String(o.chart), counterparty: counterparty?.name ?? "", reference: o.reference, amount: moneyValue(o.amount, code), due: o.due, context: idText(o.context), notes: o.notes },
+				fields: { reference: { placeholder: "INV-2231, December rent" }, amount: { currency: code }, context: { placeholder: n.w.connected() ? "None" : o.context !== null ? n.w.name(o.context, o.contextName) : "World isn't connected" }, notes: { markdown: true } },
 			}),
 			{
 				type: "stats",
 				items: [
-					{ label: L.outstanding, value: money(outstanding, c), ...(status === "overdue" && { tone: "danger" as const }) },
-					{ label: N.Settlements, value: money(settlements.reduce((t, s) => t + s.amount, 0), c) },
+					{ label: L.outstanding, value: amount(outstanding, code), ...(owed && { hint: dueWords(o.due, m.today()) }), ...(status === "overdue" && { tone: "danger" as const }) },
+					{ label: N.Settlements, value: amount(settledSum, code), ...(settlements.length && { hint: plural(settlements.length, "payment") }) },
 					// Three figures don't fit a narrow drawer: adjustments only when there are any.
-					...(adjustments.length ? [{ label: N.Adjustments, value: money(adjustments.reduce((t, a) => t + a.amount, 0), c, true) }] : []),
+					...(adjustments.length ? [{ label: N.Adjustments, value: signed(adjustments.reduce((t, a) => t + a.amount, 0), code) }] : []),
 				],
 			},
 			{
@@ -879,7 +1050,7 @@ function obligationRow(n: Names, o: Obligation, ctx: Context): Row {
 				title: N.Settlements,
 				actions: !o.void && status !== "paid" ? [ui.action("settle-obligation")] : [],
 				children: !settlements.length
-					? [{ type: "text", text: `Paid? Settle it with the ${N.entry} that paid it.`, tone: "muted" }]
+					? [{ type: "text", text: o.void ? "Void: it owes nothing." : `Paid? Press S to settle it with the ${N.entry} that paid it.`, tone: "muted" }]
 					: [
 							{
 								type: "list",
@@ -889,7 +1060,7 @@ function obligationRow(n: Names, o: Obligation, ctx: Context): Row {
 									const e = m.entry(s.entry)!;
 									const p = e.postings.find((x) => x.key === s.posting);
 									const account = p ? n.byLedger.get(p.ledger) : undefined;
-									return { id: String(s.id), title: `${dateWords(e.date, n.currency)} · ${e.counterparty !== null ? (n.counterparties.get(e.counterparty)?.name ?? L.noCounterparty) : L.noCounterparty}`, subtitle: account?.name ?? "—", meta: money(s.amount, c), icon: "badge-check", actions: ui.itemActions("settlements") };
+									return { id: String(s.id), title: e.counterparty !== null ? (n.counterparties.get(e.counterparty)?.name ?? L.noCounterparty) : L.noCounterparty, subtitle: typed.text([day(e.date), ` · ${account?.name ?? "—"}`]), meta: amount(s.amount, code), icon: "badge-check", actions: ui.itemActions("settlements") };
 								}),
 								...(ctx.capabilities.has("ui.list-open") && { open: ui.action("open-transaction") }),
 							},
@@ -900,8 +1071,8 @@ function obligationRow(n: Names, o: Obligation, ctx: Context): Row {
 				title: N.Adjustments,
 				actions: [ui.action("add-adjustment")],
 				children: !adjustments.length
-					? [{ type: "text", text: "A credit or a fee changes what it claims.", tone: "muted" }]
-					: [{ type: "list", id: "adjustments", of: "adjustments", items: adjustments.map((a) => ({ id: String(a.id), title: a.reason.split("\n")[0] || (a.amount < 0 ? "Credit" : "Fee"), subtitle: dateWords(a.date, n.currency), meta: money(a.amount, c, true), icon: a.amount < 0 ? "minus" : "plus", actions: ui.itemActions("adjustments") })) }],
+					? [{ type: "text", text: "A credit or a late fee changes what it claims.", tone: "muted" }]
+					: [{ type: "list", id: "adjustments", of: "adjustments", items: adjustments.map((a) => ({ id: String(a.id), title: a.reason.split("\n")[0] || (a.amount < 0 ? "Credit" : "Fee"), subtitle: day(a.date), meta: signed(a.amount, code), icon: a.amount < 0 ? "minus" : "plus", actions: ui.itemActions("adjustments") })) }],
 			},
 			documentsCard(m, m.documentsOf({ obligation: o.id }), N.Documents, "documents", "add-document", "Link the invoice where it is: Money never copies it."),
 			...history(ctx, o.id, o.created),
@@ -910,13 +1081,14 @@ function obligationRow(n: Names, o: Obligation, ctx: Context): Row {
 }
 
 function obligationDialog(d: ObligationDraft, n: Names) {
+	const code = n.cur(Number(d.chart));
 	return ui.dialog("obligation-new", {
 		submit: { label: L.save },
 		children: [
 			...errorText(d.error),
 			ui.form("obligation-draft", {
-				values: { direction: d.direction, chart: d.chart, counterparty: d.counterparty, reference: d.reference, amount: d.amount, due: d.due, context: d.context, notes: d.notes },
-				fields: { counterparty: { placeholder: `Choose or type a ${N.counterparty}…`, autofocus: true }, reference: { placeholder: "INV-2231, December rent" }, amount: { placeholder: `${amountText(180_000 * scale(n), n.currency)} (${n.currency.code})` }, context: { placeholder: "None", description: L.contextHint }, notes: { markdown: true } },
+				values: { direction: d.direction, chart: d.chart, counterparty: d.counterparty, reference: d.reference, amount: moneyValue(d.amount, code), due: d.due, context: d.context, notes: d.notes },
+				fields: { counterparty: { placeholder: `Choose or type a ${N.counterparty}…`, autofocus: true }, reference: { placeholder: "INV-2231, December rent" }, amount: { currency: code }, context: { placeholder: "None", description: L.contextHint }, notes: { markdown: true } },
 			}),
 		],
 	});
@@ -928,56 +1100,59 @@ function settleObligationDialog(d: SettleObligationDraft, n: Names) {
 	const all = settlePostings(n);
 	const fits = o ? all.filter((x) => pays(n, o, x)) : [];
 	const options = [...fits, ...all.filter((x) => !fits.includes(x))].map((x) => ({ value: x.id, label: x.label }));
+	const code = n.cur(o?.chart ?? 0);
 	return ui.dialog("settle-obligation", {
 		submit: { label: L.save },
+		...(o && { description: `${n.m.obligationTitle(o)}: ${moneyText(n.m.outstanding(o), code, n.prefs)} outstanding.` }),
 		children: [
 			...errorText(d.error),
 			ui.form("settle-obligation-draft", {
-				values: { posting: d.posting, amount: d.amount },
-				fields: { posting: { options, placeholder: fits.length ? `Choose the ${N.entry}…` : `No ${N.entry} can settle it yet` }, amount: { placeholder: `What's outstanding (${n.currency.code})` } },
+				values: { posting: d.posting, amount: moneyValue(d.amount, code) },
+				fields: { posting: { options, placeholder: fits.length ? `Choose the ${N.entry}…` : `No ${N.entry} can settle it yet` }, amount: { currency: code, placeholder: "What's outstanding", description: `Empty: what's outstanding, or what's left of the ${N.entry}.` } },
 			}),
 		],
 	});
 }
 
 function adjustmentDialog(d: AdjustmentDraft, n: Names) {
+	const code = n.cur(n.m.obligation(d.obligation)?.chart ?? 0);
 	return ui.dialog("adjustment-new", {
 		submit: { label: L.save },
-		children: [...errorText(d.error), ui.form("adjustment-draft", { values: { amount: d.amount, date: d.date, reason: d.reason }, fields: { amount: { placeholder: `${amountText(-20_000 * scale(n), n.currency)} (${n.currency.code})`, autofocus: true, description: "Negative for a credit, positive for a fee." } } })],
+		children: [...errorText(d.error), ui.form("adjustment-draft", { values: { amount: moneyValue(d.amount, code), date: d.date, reason: d.reason }, fields: { amount: { currency: code, autofocus: true, description: "Negative for a credit, positive for a fee." } } })],
 	});
 }
 
 /** An expected flow as it reads: "Rent, Jan 2027: €1,200.00 to Mr. Kovacs". */
-export function expectedTitle(n: Names, e: Expected): string {
+export function expectedTitle(n: Names, e: Expected): TypedValue {
 	const party = e.parties.length ? e.parties.map((p) => n.w.name(p.id, p.name)).join(" & ") : L.nobody;
-	return L.expectedTitle(e.reference, e.amount === null ? L.noAmount : money(e.amount, n.currency), e.direction, party, e.estimate && e.amount !== null);
+	return L.expectedTitle(e.reference, e.amount === null ? L.noAmount : amount(e.amount, n.cur(e.chart)), e.direction, party, e.estimate && e.amount !== null);
 }
 
 function expectedRow(n: Names, e: Expected): Row {
 	const arrangement = n.w.name(e.arrangement, e.arrangementName);
 	const facts = expectedFacts(e);
+	const code = n.cur(e.chart);
 	return ui.row("expected", {
 		id: String(e.id),
 		...(n.charts.size > 1 && { group: [{ id: String(e.chart), label: chartName(n, e.chart), icon: "book-open" }] }),
 		facts,
 		cells: {
-			title: { text: expectedTitle(n, e), icon: e.direction === "receivable" ? "arrow-down-left" : "arrow-up-right", ...(e.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }) },
-			context: arrangement,
-			due: dateWords(e.date, n.currency),
-			amount: e.amount === null ? muted("—") : { text: money(e.direction === "receivable" ? e.amount : -e.amount, n.currency, true), ...(e.direction === "receivable" && { tone: "success" as const }) },
+			title: { text: expectedTitle(n, e), sub: arrangement, icon: e.direction === "receivable" ? "arrow-down-left" : "arrow-up-right", ...(e.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }) },
+			due: { text: day(e.date), sub: dueWords(e.date, n.m.today()) },
+			amount: e.amount === null ? muted("—") : { text: signed(e.direction === "receivable" ? e.amount : -e.amount, code), ...(e.direction === "receivable" && { tone: "success" as const }) },
 		},
 		pane: [
 			{
 				type: "stats",
 				items: [
-					{ label: e.estimate ? L.estimate : L.amount, value: e.amount === null ? "—" : money(e.amount, n.currency), hint: DIRECTION_LABELS[e.direction] },
-					{ label: L.due, value: dateWords(e.date, n.currency) },
+					{ label: e.estimate ? L.estimate : L.amount, value: e.amount === null ? "—" : amount(e.amount, code), hint: DIRECTION_LABELS[e.direction] },
+					{ label: L.due, value: day(e.date), hint: dueWords(e.date, n.m.today()) },
 				],
 			},
 			{
 				type: "card",
 				title: L.fromWorld,
-				description: `It becomes a ${N.obligation} on ${dateWords(e.date, n.currency)}. Change the schedule in World.`,
+				description: `It becomes a ${N.obligation} on ${n.m.day(e.date)}. Change the schedule in World.`,
 				children: [
 					{
 						type: "list",
@@ -995,7 +1170,8 @@ function expectedRow(n: Names, e: Expected): Row {
 }
 
 export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft | undefined): Node {
-	const { m, currency: c } = n;
+	const { m } = n;
+	const today = m.today();
 	const all = m.obligations();
 	const statuses = view.filters.status ?? [];
 	const directions = view.filters.direction ?? [];
@@ -1003,13 +1179,16 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 	const wanted = statuses.length ? statuses : [UPCOMING, ...OWED];
 	const status = new Map(all.map((o) => [o.id, m.status(o)]));
 	const search = words(view.search);
-	const shown = all.filter(
-		(o) =>
-			wanted.includes(status.get(o.id)!) &&
-			(!directions.length || directions.includes(m.direction(o))) &&
-			(!charts.length || charts.includes(String(o.chart))) &&
-			search.every((w) => `${m.obligationTitle(o)}\n${o.notes}\n${o.context !== null ? n.w.name(o.context, o.contextName) : ""}\n${amountText(o.amount, c)}`.toLowerCase().includes(w)),
-	);
+	const urgency = new Map(all.map((o) => [o.id, urgencyOf(status.get(o.id)!, o.due, today)]));
+	const shown = all
+		.filter(
+			(o) =>
+				wanted.includes(status.get(o.id)!) &&
+				(!directions.length || directions.includes(m.direction(o))) &&
+				(!charts.length || charts.includes(String(o.chart))) &&
+				search.every((w) => `${m.obligationTitle(o)}\n${o.notes}\n${o.context !== null ? n.w.name(o.context, o.contextName) : ""}\n${searchMoney(n, o.amount, n.cur(o.chart))}`.toLowerCase().includes(w)),
+		)
+		.sort((a, b) => URGENCY_ORDER.indexOf(urgency.get(a.id)!) - URGENCY_ORDER.indexOf(urgency.get(b.id)!) || a.due.localeCompare(b.due) || a.id - b.id);
 	const upcomingAll = m.upcoming();
 	const upcoming = !wanted.includes(UPCOMING)
 		? []
@@ -1017,14 +1196,28 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 				(e) =>
 					(!directions.length || directions.includes(e.direction)) &&
 					(!charts.length || charts.includes(String(e.chart))) &&
-					search.every((w) => `${expectedTitle(n, e)}\n${n.w.name(e.arrangement, e.arrangementName)}\n${e.amount === null ? "" : amountText(e.amount, c)}`.toLowerCase().includes(w)),
+					search.every((w) => `${e.reference}\n${e.parties.map((p) => n.w.name(p.id, p.name)).join("\n")}\n${n.w.name(e.arrangement, e.arrangementName)}\n${e.amount === null ? "" : searchMoney(n, e.amount, n.cur(e.chart))}`.toLowerCase().includes(w)),
 			);
 	const count = (key: (o: Obligation) => string) => Object.fromEntries([...new Set(all.map(key))].map((k) => [k, { count: all.filter((o) => key(o) === k).length }]));
-	const owed = (d: string) => shown.filter((o) => m.direction(o) === d).reduce((t, o) => t + m.outstanding(o), 0);
-	const oneChart = new Set(shown.map((o) => o.chart)).size <= 1;
+	const owedBy = (pick: (o: Obligation) => boolean) => {
+		const totals = new Map<string, number>();
+		for (const o of shown) if (pick(o)) add(totals, n.cur(o.chart), m.outstanding(o));
+		return totals;
+	};
+	const receivable = owedBy((o) => m.direction(o) === "receivable" && OWED.includes(status.get(o.id)!));
+	const payable = owedBy((o) => m.direction(o) === "payable" && OWED.includes(status.get(o.id)!));
 	const filtered = !!view.search.trim() || statuses.length > 0 || directions.length > 0 || charts.length > 0;
-	const expectedIn = upcoming.filter((e) => e.direction === "receivable").reduce((t, e) => t + (e.amount ?? 0), 0);
-	const expectedOut = upcoming.filter((e) => e.direction === "payable").reduce((t, e) => t + (e.amount ?? 0), 0);
+	const expectedIn = new Map<string, number>();
+	const expectedOut = new Map<string, number>();
+	for (const e of upcoming) if (e.amount !== null) add(e.direction === "receivable" ? expectedIn : expectedOut, n.cur(e.chart), e.direction === "receivable" ? e.amount : -e.amount);
+	// Each urgency group's outstanding, in its header, when the group is in one currency.
+	const groupTotals = new Map<Urgency, Map<string, number>>();
+	for (const o of shown) add(groupTotals.get(urgency.get(o.id)!) ?? (groupTotals.set(urgency.get(o.id)!, new Map()), groupTotals.get(urgency.get(o.id)!)!), n.cur(o.chart), m.outstanding(o));
+	const groupOf = (u: Urgency) => {
+		const totals = groupTotals.get(u);
+		return { id: u, label: L.urgency[u], ...(totals?.size === 1 && (u === "overdue" || u === "soon" || u === "later") && { total: amount([...totals.values()][0], [...totals.keys()][0]) }) };
+	};
+	const skipped = n.otherCurrency.filter((x) => !charts.length || charts.includes(String(x.chart)));
 	return {
 		type: "page",
 		search: { placeholder: `Search ${N.obligations}` },
@@ -1034,12 +1227,30 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 			ui.filter(OBLIGATIONS, "direction", { options: count((o) => m.direction(o)) }),
 			ui.filter(OBLIGATIONS, "chart", { options: count((o) => String(o.chart)) }),
 		],
-		summary: [
-			plural(shown.length, N.obligation, N.obligations),
-			...(oneChart ? [`${DIRECTION_LABELS.receivable} ${money(owed("receivable"), c)}`, `${DIRECTION_LABELS.payable} ${money(owed("payable"), c)}`] : []),
-			...(upcoming.length ? [`${L.upcoming} ${money(expectedIn, c, true)} / ${money(-expectedOut, c)}`] : []),
-		].join(" · "),
+		summary: summaryOf([
+			...(!receivable.size && !payable.size ? [plural(shown.length, N.obligation, N.obligations)] : []),
+			...(receivable.size ? [[`${DIRECTION_LABELS.receivable} `, perCurrency(receivable, false, n.codes)]] : []),
+			...(payable.size ? [[`${DIRECTION_LABELS.payable} `, perCurrency(payable, false, n.codes)]] : []),
+			...(expectedIn.size ? [[`${L.expectedIn} `, perCurrency(expectedIn, true, n.codes)]] : []),
+			...(expectedOut.size ? [[`${L.expectedOut} `, perCurrency(expectedOut, true, n.codes)]] : []),
+		]),
 		children: [
+			{
+				type: "table",
+				id: "obligations",
+				columns: [
+					{ key: "title", title: L.obligation, grow: true, minWidth: 150 },
+					{ key: "due", title: L.due, width: 128, priority: 5 },
+					{ key: "amount", title: L.original, align: "right", width: 116, optional: true, priority: 9 },
+					{ key: "outstanding", title: L.outstanding, align: "right", width: 116, priority: 1 },
+					{ key: "status", title: L.status, width: 116, optional: true, priority: 8 },
+				],
+				actions: ui.rowActions("obligations"),
+				rows: shown.map((o) => obligationRow(n, o, ctx, groupOf(urgency.get(o.id)!))),
+				empty: filtered
+					? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" }
+					: { title: "Nothing owed", description: `Invoices you sent and bills you received wait here until they're settled. Press N to add one; the Status filter shows settled and void ones.${upcoming.length ? "" : " With World, its commitment schedules (rent, premiums) come here when due."}`, icon: "badge-check" },
+			},
 			...(upcoming.length
 				? [
 						{
@@ -1052,10 +1263,9 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 									type: "table",
 									id: "expected",
 									columns: [
-										{ key: "title", title: N.Expected, grow: true, minWidth: 200 },
-										{ key: "context", title: L.context, width: 160, optional: true, priority: 9 },
-										{ key: "due", title: L.due, width: 130 },
-										{ key: "amount", title: L.amount, align: "right", width: 120 },
+										{ key: "title", title: N.Expected, grow: true, minWidth: 150 },
+										{ key: "due", title: L.due, width: 128, priority: 5 },
+										{ key: "amount", title: L.amount, align: "right", width: 116, priority: 1 },
 									],
 									rows: upcoming.map((e) => expectedRow(n, e)),
 								},
@@ -1063,23 +1273,7 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 						} satisfies Node,
 					]
 				: []),
-			...(n.otherCurrency.length ? [{ type: "text", text: L.otherCurrency(n.otherCurrency, c.code), tone: "muted" } satisfies Node] : []),
-			{
-				type: "table",
-				id: "obligations",
-				columns: [
-					{ key: "title", title: L.obligation, grow: true, minWidth: 180 },
-					{ key: "context", title: L.context, width: 150, optional: true, priority: 7 },
-					{ key: "direction", title: L.direction, width: 100, optional: true, priority: 8 },
-					{ key: "due", title: L.due, width: 130 },
-					{ key: "amount", title: L.original, align: "right", width: 120, optional: true, priority: 9 },
-					{ key: "outstanding", title: L.outstanding, align: "right", width: 120 },
-					{ key: "status", title: L.status, width: 120, optional: true },
-				],
-				actions: ui.rowActions("obligations"),
-				rows: shown.map((o) => obligationRow(n, o, ctx)),
-				empty: filtered ? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" } : { title: "Nothing owed", description: `Invoices you issued and received, until they're paid. Press N to add one; the Status filter shows paid and void ones. With World, its commitment schedules (rent, premiums) come here when due.`, icon: "badge-check" },
-			},
+			...skipped.map((x) => ({ type: "text", text: L.otherCurrency(`${x.term} (${x.arrangement})`, x.currency, chartName(n, x.chart), n.cur(x.chart)), tone: "muted" }) satisfies Node),
 		],
 		...(draft?.dialog === "obligation-new" && { dialog: obligationDialog(draft, n) }),
 		...(draft?.dialog === "settle-obligation" && { dialog: settleObligationDialog(draft, n) }),
@@ -1092,12 +1286,14 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 
 function chartRow(n: Names, ch: Chart, at: number, total: number): Row {
 	const uses = n.m.chartUses(ch.id);
+	const c = n.m.chartCurrency(ch.id);
 	return ui.row("charts", {
 		id: String(ch.id),
 		facts: chartFacts({ used: uses.accounts + uses.entries + uses.obligations > 0, first: at === 0, last: at === total - 1, only: total === 1 }),
 		cells: {
 			name: { text: ch.name, icon: "book-open" },
 			entity: ch.entity !== null || ch.entityName ? { text: entityWords(n, ch), icon: ch.entity !== null ? "box" : "user" } : muted("—"),
+			currency: { text: c.code, sub: c.name, ...(n.m.currencyFixed(ch.id) && { marks: [{ icon: "lock", tooltip: L.currencyFixed }] }) },
 			count: uses.accounts,
 		},
 	});
@@ -1124,15 +1320,26 @@ function ledgerRow(n: Names, l: Ledger, used: number, siblings: Ledger[]): Row {
 
 function chartDialog(n: Names, d: ChartDraft) {
 	const editing = d.id !== undefined ? n.m.chart(d.id) : undefined;
+	const locked = !!editing && n.m.currencyFixed(editing.id);
+	const facts = { ...(locked && { locked: true }) };
 	return ui.dialog("chart", {
 		values: { title: editing ? L.editChartTitle.replace("{name}", editing.name) : L.newChartTitle },
+		facts,
 		submit: { label: L.save },
-		...(!editing && { description: `A ${N.chart} keeps one ${N.entity}'s books (a company's), with its own ${N.ledgers}.` }),
+		...(!editing
+			? { description: `A ${N.chart} keeps one ${N.entity}'s books (a company's), with its own ${N.ledgers}, in one currency.` }
+			: locked && { description: `Its books are in ${n.m.chartCurrency(editing.id).code}: the currency is fixed once it has ${N.entries} or ${N.obligations}.` }),
 		children: [
 			...errorText(d.error),
 			ui.form("chart-draft", {
-				values: { name: d.name, entity: d.entity, entityName: d.entityName },
-				fields: { name: { placeholder: "Acme Ltd", autofocus: true }, entity: { placeholder: n.w.connected() ? "Choose from World…" : "World isn't connected" }, entityName: { placeholder: "Acme Ltd", description: "Shown when World isn't there." } },
+				facts,
+				values: { name: d.name, entity: d.entity, entityName: d.entityName, ...(!locked && { currency: d.currency }) },
+				fields: {
+					name: { placeholder: "Acme Ltd", autofocus: true },
+					entity: { placeholder: n.w.connected() ? "Choose from World…" : "World isn't connected" },
+					entityName: { placeholder: "Acme Ltd", description: "Shown when World isn't there." },
+					...(!locked && { currency: { placeholder: "USD, EUR, GBP…", description: `Every amount in its books. Fixed once it has ${N.entries}.` } }),
+				},
 			}),
 		],
 	});
@@ -1178,22 +1385,16 @@ export function settingsPage(n: Names, draft: Draft | undefined): Node {
 	const uses = new Map<number, number>();
 	for (const e of m.store.all<{ postings: Posting[]; opening: number | null }>("entry")) if (e.opening === null) for (const p of new Set(e.postings.map((x) => x.ledger))) uses.set(p, (uses.get(p) ?? 0) + 1);
 	for (const p of n.counterparties.values()) if (p.ledger !== null) uses.set(p.ledger, (uses.get(p.ledger) ?? 0) + 1);
-	const c = n.currency;
+	const codes = [...new Set(charts.map((ch) => n.cur(ch.id)))];
 	return {
 		type: "page",
-		summary: `${c.code} · ${plural(charts.length, N.chart, N.charts)} · ${plural(ledgers.length, N.ledger, N.ledgers)}`,
+		summary: `${plural(charts.length, N.chart, N.charts)} in ${listWords(codes)} · ${plural(ledgers.length, N.ledger, N.ledgers)}`,
 		children: [
-			ui.form("currency", {
-				title: L.currencyCard,
-				description: "Every amount in Money is in this currency, and amounts and dates show as it is usually written.",
-				values: { currency: c.code },
-				fields: { currency: { placeholder: "USD, EUR, GBP…", description: `${c.name}: ${c.digits === 0 ? "whole units" : `${c.digits} decimals`}, written ${money(-123_456 * scale(n), c)}. Once amounts are kept, only a currency with as many decimals can take its place.` } },
-			}),
 			{
 				type: "card",
 				id: "charts",
 				title: N.Charts,
-				description: `Each ${N.chart} keeps one ${N.entity}'s books: yours, or a company's. Money between them is a transfer that each books on its own side.`,
+				description: `Each ${N.chart} keeps one ${N.entity}'s books, yours or a company's, in its own currency. Money between two of them is a transfer that each books on its own side. Numbers and dates follow your region in ToolBelt's Settings → Language & region.`,
 				actions: [ui.action("new-chart")],
 				children: [
 					{
@@ -1201,8 +1402,9 @@ export function settingsPage(n: Names, draft: Draft | undefined): Node {
 						id: "charts",
 						columns: [
 							{ key: "name", title: L.chart, grow: true, minWidth: 140 },
-							{ key: "entity", title: L.entity, width: 170, optional: true },
-							{ key: "count", title: N.Accounts, align: "right", width: 140, optional: true },
+							{ key: "entity", title: L.entity, width: 170, optional: true, priority: 8 },
+							{ key: "currency", title: L.currency, width: 110, optional: true, priority: 6 },
+							{ key: "count", title: N.Accounts, align: "right", width: 140, optional: true, priority: 9 },
 						],
 						actions: ui.rowActions("charts"),
 						rows: charts.map((ch, i) => chartRow(n, ch, i, charts.length)),
@@ -1237,3 +1439,4 @@ export function settingsPage(n: Names, draft: Draft | undefined): Node {
 		...(draft?.dialog === "ledger-delete" && { dialog: ledgerMoveDialog(n, draft) }),
 	};
 }
+

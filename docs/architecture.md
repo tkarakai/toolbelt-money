@@ -6,7 +6,8 @@ accounts with ledger accounts, financial accounts on them, balanced journal entr
 of each posting to World's subjects, counterparties, and monetary obligations with their
 settlements and adjustments. It keeps what money moved and what is owed; the people, things and
 arrangements money is about belong to World, and what is to be done to OnTrack. One person's data,
-on one Mac, in one currency: no bank connections, no accounts and no sharing.
+on one Mac: no bank connections, no accounts and no sharing. Each chart of accounts keeps its books
+in one currency.
 
 | File | What it holds |
 | --- | --- |
@@ -16,8 +17,7 @@ on one Mac, in one currency: no bank connections, no accounts and no sharing.
 | `src/ui.ts` | How the screens look: tables, drawers, dialogs; search, filters and date ranges. |
 | `src/labels.ts` | Every word the screens show for a concept, a field, a column or an action, in one place. |
 | `src/model.ts` | What Money keeps and its rules: charts, ledger accounts, financial accounts, entries, attribution, counterparties, documents, obligations. |
-| `src/amounts.ts` | The home currency, parsing and showing amounts and dates in its format (over `src/currency.ts`), and the size limits. |
-| `src/currency.ts` | The currencies (`CURRENCIES`, with each one's decimals and conventional locale), the region's currency, and the rules that write and read amounts and dates by a locale. One file shared with World, byte for byte (see "Format"). |
+| `src/amounts.ts` | Currencies (the SDK's ISO 4217 table), writing amounts and dates by the person's preferences (the SDK's format functions), day arithmetic and the size limits. |
 | `src/world.ts` | World's `subjects` service as Money uses it: the catalog, names last seen, suggestions, arrangements in detail. |
 | `src/attributions.ts` | The `attributions` service Money provides: its params, answers and the fingerprints its change signals compare. |
 | `src/obligations.ts` | The `obligations` service Money provides: whether each schedule occurrence is paid, as a record facet status, and the fingerprints its change signals compare. |
@@ -64,8 +64,9 @@ Where Money differs from LifeOR2, on purpose:
   keeps every earlier state and when it was recorded; there are no drafts.
 - **Books are cash based.** An entry's day is when money moved. Obligations aren't recognized in
   the ledger (no receivable or payable postings): outstanding is derived from settlements.
-- **One currency.** Every chart, ledger account and posting is in the home currency, so "sum to
-  zero per currency" is "sum to zero per chart".
+- **One currency per chart.** Every ledger account and posting of a chart is in the chart's
+  currency, so "sum to zero per currency" is "sum to zero per chart". Moving money between charts
+  in different currencies (exchange) comes later.
 - **Financial accounts don't need World.** LifeOR2 hangs one on an account arrangement; Money's
   `arrangement` link is optional.
 
@@ -79,7 +80,7 @@ savepoints and roll back with the outer one.
 
 | Table | Columns |
 | --- | --- |
-| `meta` | `key`, `value`: `schema`, the data schema (1), checked on open; `currency`, the home currency's ISO code; `seeded`, set once the currency and the person's chart are made; `personal-chart`, that chart's id; `self-linked`, set once the person's chart took World's Me |
+| `meta` | `key`, `value`: `schema`, the data schema (1), checked on open; `seeded`, set once the person's chart is made; `personal-chart`, that chart's id; `self-linked`, set once the person's chart took World's Me |
 | `record` | `id` (one AUTOINCREMENT sequence across types: a deleted id is never reused), `type` (`chart`, `ledger`, `account`, `counterparty`, `entry`, `attribution`, `document`, `obligation`, `settlement`, `adjustment`, `expected`), `created` (epoch ms) |
 | `revision` | `record`, `rev` (1, 2, …), `state` (JSON, keys sorted), `valid_from`, `recorded_at` |
 | `seen` | `id` (World's), `name`, `type`, `at`: the names World last gave what Money links to. Not facts: changed in place |
@@ -98,54 +99,46 @@ builds it from `src/migrate.ts`).
 
 Every amount is an **integer in minor units** (cents for USD, yen for JPY), never a float, up to
 `MAX_AMOUNT` (99,999,999,999,999). Postings are **debit positive**: money into an asset, an
-expense, less owed on a liability. The home currency (`meta.currency`) gives the minor digits. A
-new Money takes it from the Mac's region (`AppleLocale` through `/usr/bin/defaults`, else the
-process's locale; `regionCurrency`), else USD. Settings offers `CURRENCIES` and takes any other
-three-letter ISO code Intl knows (`currencyOf`). Once an entry or an obligation is kept, a currency with a
-different number of decimals is refused; one with the same decimals relabels every amount.
+expense, less owed on a liability.
 
-**Format.** Every amount and date is written the way the home currency is usually written:
-`src/currency.ts` gives each listed currency its decimals and conventional locale (`CURRENCIES`,
-`CURRENCY_LOCALES`: USD en-US, EUR de-DE, GBP en-GB, HUF hu-HU, CHF de-CH, JPY ja-JP, CAD en-CA, AUD
-en-AU, KWD and BHD with three decimals, …; where the region's language is written right to left, its
-English locale, so AED is en-AE). A currency not in it takes
-the Mac's locale (the same `AppleLocale`, asked once). `Currency` carries its `locale`. That locale
-gives the symbol's place, grouping and decimal mark of every amount (`money`, `amountText`), in
-Latin digits. Dates (`dateWords`, `monthWords`, `periodWords`) are English, the screens' language,
-on the Gregorian calendar, in the order the locale writes dates (`dateOrder`, `formatDate`: en-US
-"Mar 3, 2027", de-DE "3 Mar 2027", hu-HU "2027 Mar 3"). `formatDate` builds the words itself rather
-than asking the platform for English in the region's style, which differs between ICU builds (macOS
-and the Linux CI). The one exception is kept text: a schedule
-occurrence's reference ("Rent, Jan 2027") is a name stored on the expected flow and its obligation,
-so it is always en-US's. Changing the currency invalidates every screen, which draws again in the
-new format; History keeps what was recorded as it was written then.
+**Each chart has a currency** (`ChartState.currency`, an ISO 4217 code from the SDK's `CURRENCIES`),
+and it gives the minor digits of everything in it: its ledger accounts, financial accounts,
+postings, obligations and expected flows. The person's chart and a new chart start in the person's
+currency (`ctx.preferences.currency`, ToolBelt's Settings → Language & region; USD when ToolBelt
+doesn't say or names a currency the SDK doesn't list). A chart's currency can change until it has
+journal entries (an opening balance counts) or monetary obligations (`currencyFixed`); then it
+stays. An entry's postings are all in one currency; a transfer between financial accounts in
+charts with different currencies, a posting to another currency, moving a financial account with
+an opening balance or an obligation to a chart in another currency are refused with
+`BETWEEN_CURRENCIES`, "Moving money between currencies comes later".
 
-**One file in two plugins.** `src/currency.ts` is World's `src/currency.ts` too, byte for byte, so
-an amount is written and typed alike in both: it imports nothing, and each plugin wraps it (here
-`src/amounts.ts`, turning its `AmountError` into `Invalid`). Change both copies in the same change;
-`test/currency-copy.test.ts` in each repo pins the file's SHA-256 and fails, naming the other copy,
-when they drift.
+**Format.** The person's region decides how numbers and dates look; the currency supplies only its
+symbol and decimals. Screens never format: every amount is a typed value (`typed.money(minor,
+code)`) and every day a `typed.date`, in table cells, list subtitles and meta, stats, group summaries
+and page summaries, and ToolBelt writes them by the person's Language & region (capability
+`ui.typed-values`, required). What Money writes as text itself (records, toasts, refusals, dialog
+and card descriptions, agents' answers) uses the SDK's `formatMoney` and `formatDate` with
+`ctx.preferences` (`moneyText`, `dateText`, `Money.moneyIn`, `Money.day`); the SDK re-renders open
+screens when preferences change (capability `preferences`, optional; without it the defaults, US
+English). History keeps a record as it was written then. Kept text is the one exception: a schedule
+occurrence's reference ("Rent, Jan 2027", `periodWords`) is a name stored on the expected flow and
+its obligation, so it has one form.
 
-`parseAmount` (over `readAmount`) reads amounts as people write them in that format, with "(45.20)", "-$45.20", "€12",
-"12 EUR" and "−" too. Spaces and apostrophes always group. Of `.` and `,`, the locale's decimal mark
-(once) starts the fraction and the other only groups before it ("1.234,56" with EUR, "1,234.56" with
-USD, Indian "12,34,567.89" with INR); without the decimal mark, the other mark groups when it groups
-digits ("1.234" is 1234 with EUR) and a single one that can't is read as the decimal mark ("12.50"
-or "1234.5" with EUR, "1,5" with USD), so a plain number works with any currency (`readDecimal`).
-More decimals than the currency has are refused, not rounded; a refusal shows how the currency
-writes an amount ("1.234,56"). It answers the minor units and the sign written (`-1`, `1` or `0`
-for none).
+**Amount fields** are the host's money fields (`type: "money"`, value `{ minor, currency }`), in
+the chart's currency (the `currency` field extra), so the person types amounts their region's way.
+A money field in another currency is refused. Agents set them as "1234.50 USD"; text Money reads
+itself goes through the SDK's `parseMoney` with the person's preferences.
 
-On screen every amount reads as the financial account sees it: negative is money out of it. A
-transaction's amount without a sign is **money out** unless its category is income; an opening
-balance, a transfer's, an obligation's or a settlement's amount is as written. Amounts show with
-the currency's narrow symbol and a true minus (`money`): "−$1,234.56", "−1.234,56 €", with "+" for
-money in; fields show them without the symbol and with the minus a keyboard types (`amountText`,
-"-1.234,56"), which `parseAmount` reads back. Messages give amounts the same way.
+On screen every amount reads as the financial account sees it: negative is money out of it, "+"
+money in. A money field holds no sign, so a journal entry's direction is its **In or out** field
+(`flow`): an income ledger account makes it Money in unless the person chose; a negative amount
+typed or "+20" written as text sets it. A split's amount is positive the way the account's money
+went (spent on it for money out, earned from it for money in). An opening balance, an adjustment
+and a split are signed; a transfer's, an obligation's and a settlement's amount are positive.
 
 ### Charts and ledger accounts
 
-A **chart** is `{ name, entity, entityName, order }`: the books of one reporting entity. `entity`
+A **chart** is `{ name, entity, entityName, currency, order }`: the books of one reporting entity. `entity`
 is a World thing's id or null; `entityName` is its name without World. Names are unique; one
 chart per entity. A new Money makes the person's chart, "Personal" for "Me", once; when World
 first answers, it takes World's `self` thing as its entity (`meta.self-linked`), unless another
@@ -313,8 +306,9 @@ reads them from `subjects.arrangements` (World 1.4) and keeps what they mean for
   `estimate`), or none. The reference reads "Rent, Jan 2027" (the day for weekly and daily
   schedules, the term alone for once). The first thing in the other role on the day is the other
   party; the first thing in the arrangement's subject roles is what the money is for.
-- **Currency.** Occurrences in another currency than the home currency are left out, and Obligations
-  names their schedules.
+- **Currency.** Occurrences in another currency than their chart's are left out, and Obligations
+  names their schedules: "Not shown: Rent (Harbor View lease) is in EUR, and Personal's books are
+  in USD. Moving money between currencies comes later."
 - **Expected flows** (`expected`, `ExpectedState`): `{ chart, occurrence, term, termName,
   arrangement, arrangementName, reference, date, amount, estimate, direction, parties, subject,
   subjectName, obligation, void }`, one per chart and key, its first revision valid from its date.
@@ -335,7 +329,7 @@ reads them from `subjects.arrangements` (World 1.4) and keeps what they mean for
   available, when World says its subjects changed (`onServiceChange("subjects")`), when a render finds
   the catalog stale, and on a new day (at local midnight, and on the first render after the day
   changed). A change that moves which occurrences Money wants (a chart's entity, a new account or
-  its opening day, the currency) asks World again. Without World nothing is generated or voided:
+  its opening day, a chart's currency) asks World again. Without World nothing is generated or voided:
   what was generated stays.
 
 ## World
@@ -360,7 +354,7 @@ reads "(not in World)". Without World, a World field takes only what Money links
 
 ## The attributions service
 
-Money provides `attributions` (API 1.0.0, in `services.provides`; capability `services`, with
+Money provides `attributions` (API 1.1.0, in `services.provides`; capability `services`, with
 `services.changes` for its signals): what its books say about World's subjects, for World's
 drawers. It reads and keeps nothing for a caller (`forget` has nothing to delete), and it answers
 every allowed caller alike: the books are the person's, not a caller's. `src/attributions.ts`
@@ -381,11 +375,12 @@ order asked:
 | Field | Meaning |
 | --- | --- |
 | `id` | The subject id asked. |
-| `currency`, `decimals` | The home currency's code (`"EUR"`) and its minor unit's decimals (2): every amount is in it. A consumer writes them by the same locale rule as Money (`src/currency.ts`, `formatMinor(amount, { code: currency, digits: decimals, locale: currencyLocale(currency) })`; World keeps an identical copy), so an amount reads alike in both plugins. |
-| `spent` | The sum of the id's portions on expense postings (category or Uncategorized expenses), in minor units: a refund takes it down, so it can be negative. |
-| `earned` | The sum of its portions on income postings, credits made positive. |
-| `portions` | How many classified portions name the id (as `as`) in the period. |
-| `lines` | The latest portions, newest first (by date, then the later entry): `{ entry, date, amount, counterparty, account, chart, screen, select }`. `amount` is signed as money in (+) or out (−) of the books: spent negative, earned positive. `counterparty` is the entry's (`""` without one), `account` the ledger account's label in its chart (`"Food: Groceries"`), `chart` its chart's name. `screen` (`"transactions"`) and `select` (the entry's id as text) show the entry: `ctx.navigate(screen, { plugin: "money", select })`. |
+| `currency`, `decimals` | The currency most of the id's portions are in (on a tie, or without any, the first chart's) and its minor unit's decimals: `spent` and `earned` are in it. A consumer writes amounts with the SDK's `formatMoney(minor, currency, ctx.preferences)`, so they read alike in every plugin. |
+| `spent` | The sum of the id's portions on expense postings (category or Uncategorized expenses) in that currency, in minor units: a refund takes it down, so it can be negative. |
+| `earned` | The sum of its portions on income postings in that currency, credits made positive. |
+| `portions` | How many classified portions name the id (as `as`) in the period, in every currency. |
+| `totals` | (1.1) `[{ currency, decimals, spent, earned, portions }]`, one per currency the id's portions are in, the top-level currency first. Amounts in different currencies are never added up. |
+| `lines` | The latest portions, newest first (by date, then the later entry): `{ entry, date, amount, currency, decimals, counterparty, account, chart, screen, select }` (`currency` and `decimals` since 1.1: the chart's). `amount` is signed as money in (+) or out (−) of the books: spent negative, earned positive. `counterparty` is the entry's (`""` without one), `account` the ledger account's label in its chart (`"Food: Groceries"`), `chart` its chart's name. `screen` (`"transactions"`) and `select` (the entry's id as text) show the entry: `ctx.navigate(screen, { plugin: "money", select })`. |
 
 Only classified portions of income and expense postings count, on every chart; opening entries,
 transfers and unclassified portions never do. An id Money has nothing for answers zeros and no
@@ -393,7 +388,7 @@ lines. Params are checked as untrusted input: a bad one answers `invalid`.
 
 **Change signals.** After a write has committed (on a later tick), Money compares a fingerprint
 of what `about` could answer for each subject and context id over all time (each portion's entry,
-posting, date, type, amount, counterparty, account and chart, and the currency) with the one
+posting, date, type, amount, currency, counterparty, account and chart) with the one
 consumers last heard, and notifies `{ ids }` with the ids that differ (subject and context ids
 alike), or with no ids when more than 100 differ. A change that touches no attributed portion,
 such as marking a posting cleared, says nothing. Changes made by reverting from the history are
@@ -421,7 +416,7 @@ horizon, in another currency, or an incurred obligation the person deleted).
 | `status` | The SDK's `RecordStatusFacet` `{ state, reason?, since? }` (below). |
 | `amount` | The obligation's original amount, or an expected flow's predicted amount, in minor units; `null` for a variable schedule without an estimate. |
 | `outstanding` | What's still owed: amount plus adjustments less settlements; 0 once void; an expected flow's predicted amount (null without one). |
-| `currency`, `decimals` | The home currency's code and its minor unit's decimals, as `attributions` gives them. |
+| `currency`, `decimals` | Its chart's currency and that currency's minor unit's decimals. |
 | `due` | The day it's due (`YYYY-MM-DD`). |
 | `settledOn` | Once succeeded by settlements: the day of the last settling journal entry. |
 | `estimate` | The amount is a variable schedule's estimate. |
@@ -465,62 +460,71 @@ with `ui.history` every drawer ends with History.
 
 **Journal entries** (`screen:transactions`, the default): the table `transactions`, one row per
 entry seen from one financial account: Counterparty (or "Transfer to/from X"; marks for Cleared,
-other postings and documents), Ledger account (or "N postings", "Transfer"), Financial account,
-Date and Amount, newest first, grouped by month. Filters: Financial account, Ledger account (a
-parent takes those under it), Counterparty, Date (this month, last month, 30 and 90 days, this
-year, last year) and Attribution (unclassified). With one financial account filtered the table adds
-Balance (running) and the summary gives that account's balance and cleared balance; otherwise it
-counts entries, money in and out.
+other postings and documents) with what it was for under it (its ledger account, "N postings",
+"Transfer"), Financial account, Date and Amount ("+" and green for money in), newest first,
+grouped by month, each month's net in its header's Amount column. On a narrow screen Financial
+account goes first, then Balance, then Date: Amount stays. Filters: Financial account, Ledger
+account (a parent takes those under it), Counterparty, Date (this month, last month, 30 and 90
+days, this year, last year) and Attribution (unclassified). With one financial account filtered the
+table adds Balance (running, red below zero) and the summary gives that account's balance and
+cleared balance; otherwise it counts entries, money in and out, per currency. Empty: "Add a
+financial account first" without accounts, else what N and T do.
 
 - Row actions: Mark cleared (C) or not, on the posting seen, revertible; Delete, which asks first.
 - New (N) starts in the filtered financial account, else the last used, else the first open one,
-  today: Counterparty, Amount, Date, Ledger account, Subject, Context, Classified, Financial
-  account, Cleared, Notes. Transfer (T): From, To, Amount, Date, Notes; across charts the books'
-  counter-accounts are set in its drawer.
-- The drawer: the `transaction` form (Ledger account, Subject, Context and Classified only for one
-  income or expense posting with one portion), or for a transfer the `transfer` form and **Other
-  side**. Then **Postings** (Add posting, Split attribution; each posting's Edit and Remove),
-  **Attribution** when a posting has several portions or there are several postings (each portion's
-  Edit, Split off, Remove), **Settles** (Settle a monetary obligation; each settlement's Remove;
-  while `suggested`, "Looks like it pays Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00
-  due Dec 1, 2026." and Settle it), **Documents** (Add document; Open, Show in Finder, Edit,
-  Remove).
+  today: Counterparty (focused), Amount, In or out, Ledger account, Date, Financial account,
+  Subject and Context (with World, or when set), Cleared, Notes; ⌘↵ saves. Transfer (T): From,
+  To, Amount (focused), Date, Notes; across charts the books' counter-accounts are set in its
+  drawer, and between currencies the dialog says it can't.
+- The drawer: the `transaction` form (Ledger account only for one income or expense posting;
+  Subject, Context and Classified also need one portion, and World or a link already made), or for
+  a transfer the `transfer` form and **Other side**. Then **Postings** (Add posting, Split
+  attribution; each posting's Edit and Remove), **Attribution** when a posting has several
+  portions or there are several postings (each portion's Edit, Split off, Remove), **Settles**
+  (Settle a monetary obligation; each settlement's Remove; while `suggested`, "Looks like it pays
+  Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1, 2026." and Settle it),
+  **Documents** (Add document; Open, Show in Finder, Edit, Remove).
 
-**Financial accounts** (`screen:accounts`): the table `accounts`, Financial account, Kind, Cleared
-and Balance, grouped by chart; the summary gives each chart's total. Filters: Chart of accounts,
+**Financial accounts** (`screen:accounts`): the table `accounts`, Financial account (its kind
+under it), Cleared and Balance, grouped by chart (with its currency when charts differ), each
+chart's total in its header's Balance column; the summary counts them, with the total when one
+chart is in view. Filters: Chart of accounts,
 Kind and Archive (without it archived accounts are left out; with it only they show). Row actions:
 Archive (A) or Unarchive, revertible; Delete only without journal entries. The drawer: the
 `account` form (Name, Kind, Chart of accounts, Opening balance, Opened, Arrangement in World,
 Notes), Balance and Cleared, and its ten newest journal entries, each opening it on Journal
 entries; New journal entry opens the New journal entry dialog in it.
 
-**Counterparties** (`screen:counterparties`): the table `counterparties`, Counterparty, Default
-ledger account, In World, Journal entries and Last used. Row action Delete asks first. The drawer:
+**Counterparties** (`screen:counterparties`): the table `counterparties`, Counterparty (its default
+ledger account under it), In World (once one is linked), Journal entries and Last used. Row action Delete asks first. The drawer:
 the `counterparty` form, its ten newest journal entries and its monetary obligations.
 
-**Monetary obligations** (`screen:obligations`): first, while there are any, the **Expected flows**
+**Monetary obligations** (`screen:obligations`): while there are any, the **Expected flows**
 card: the table `expected`, the expected flows still to come, soonest first: "Rent, Jan 2027:
 $2,000.00 from Jordan Lee & Priya Shah" (an estimate reads "about …" with a dashed mark), Context
 (the arrangement), Due and Amount (+ for money in); each drawer gives its amount and day, the
 commitment schedule and arrangement, who pays or receives and what it is for. Read only: the
 schedule changes in World. Its description says when World isn't connected. A muted line names
-schedules in another currency. Then the table `obligations`, Monetary obligation (counterparty ·
-reference), Context, Direction (Receivable, Payable), Due, Amount, Outstanding and Status (Open,
-Partly settled, Settled, Overdue in red, Void; an estimate's dashed mark), soonest due first,
-grouped by chart. Filters: Status (Expected flows and the statuses; without it, Expected flows,
+schedules in another currency. The table `obligations` comes first: Monetary obligation
+(counterparty · reference, with direction, how soon ("In 5 days", "Due today", "3 days overdue"),
+context and, with several charts, chart under it), Due (red when overdue), Amount, Outstanding and
+Status (Open, Partly settled, Settled, Overdue in red, Void; an estimate's dashed mark), grouped by
+urgency (Overdue, Next 7 days, Later, Settled, Void), each group's outstanding in its header,
+soonest due first. On a narrow screen Amount, Status and Due give way; Outstanding stays. Then the
+Expected flows card. Filters: Status (Expected flows and the statuses; without it, Expected flows,
 open, partly settled and overdue), Direction and Chart of accounts, applied to both tables; the
-summary gives what's receivable and payable when one chart is in view, and the expected flows'
-money in and out. Row actions: Settle with a journal entry (S), Void or Restore (revertible),
+summary gives what's receivable and payable and the expected flows' money in and out, per
+currency. Row actions: Settle with a journal entry (S), Void or Restore (revertible),
 Delete. New (N): Direction, Chart of accounts, Counterparty (free form), Reference, Amount, Due,
 Context, Notes. The drawer: the `obligation` form, Outstanding, Settlements and Adjustments in
 figures, **Settlements** (Settle with a journal entry: pick an entry's Posting and an amount; each
 Remove and Open), **Adjustments** (Add adjustment: signed amount, day, reason; each Remove) and
 **Documents**.
 
-**Settings** (`screen:settings`, `role: "settings"`): the `currency` form (its description names the
-currency's decimals and shows how it writes an amount), the **Charts of accounts** card (table
-`charts`: Chart of accounts, Reporting entity, Financial accounts; Edit, Move up and down, Delete;
-New chart of accounts: Name, Reporting entity from World, Name without World) and the **Ledger
+**Settings** (`screen:settings`, `role: "settings"`): the **Charts of accounts** card (table
+`charts`: Chart of accounts, Reporting entity, Currency (its name under it, a lock once fixed),
+Financial accounts; Edit, Move up and down, Delete; New chart of accounts: Name, Reporting entity
+from World, Name without World, Currency, which the dialog leaves out once it is fixed) and the **Ledger
 accounts** card (table `ledgers`, grouped by chart and type: Ledger account, Parent account, Used;
 Edit, Move up and down among siblings, Delete (at once when unused, else `ledger-delete`, which
 asks where its postings go); New ledger account: Chart of accounts, Name, Type, Parent account).
@@ -543,9 +547,9 @@ Vocabularies: `accounts`, `charts`, `categories` (income and expense ledger acco
 "Financial account: Name"), `booked` (each chart's Between charts and
 categories), `counterparties` (by id, for filters) and `counterparty-names` (by name, for free-form
 fields), `world-things`, `world-contexts` and `world-arrangements` (World's ids),
-`open-obligations`, `settle-postings` ("entry:posting") and `currencies`. An agent may also name an
-account, a chart, a ledger account or a World subject by its label. Amounts an agent types are read
-like the person's, in the home currency's format; a plain "1234.56" works with any currency. Splits, portions, receipts,
+`open-obligations`, `settle-postings` ("entry:posting") and `currencies` ("USD · US Dollar"). An
+agent may also name an account, a chart, a ledger account, a World subject or a currency by its
+label. Agents set money fields as "1234.50 USD", in the chart's currency. Splits, portions, receipts,
 settlements, adjustments and documents are lists (`agent.lists`): agents run an item's action with
 row and item. Deletes and removals are `destructive` and always ask (removing a portion, which
 merges it into another, is `write`); Settle it (`settle-suggested`, a transaction's drawer while
@@ -554,13 +558,11 @@ between screens (`open-transaction`, `open-obligation`) is the person's only.
 
 ## Tests
 
-`test/currency-copy.test.ts`: `src/currency.ts` is the copy World keeps (its pinned SHA-256).
 `test/store.test.ts`: revisions and both times, unchanged changes, records by type, deletion and
 ids, stable JSON, the schema check, nested transactions rolling back together, and `seen`.
-`test/model.test.ts`: reading and showing amounts per locale family (en-US, de-DE and pt-BR, hu-HU
-and sv-SE, de-CH, en-IN, whole units and three decimals; every listed currency's field text reads
-back), each listed currency's locale, dates in each region's order, the default currency, charts
-and their system ledger accounts, income and expense ledger accounts (defaults, parents, moves,
+`test/model.test.ts`: amounts and dates written by the person's region with each currency's symbol
+and decimals, currencies by code, each chart's currency (the person's by default, fixed once used,
+messages in it, money refused between currencies), charts and their system ledger accounts, income and expense ledger accounts (defaults, parents, moves,
 deletes moving postings), financial accounts
 and their opening entries, balances, entries' checks, register edits, splits, transfers in one
 chart and across charts (the salary example), attribution sets (replacement, revisions, rescaling),
@@ -573,18 +575,20 @@ suggestions and the attribution a settlement gives.
 `test/plugin.test.ts` runs the plugin on the SDK's fake host with a fake World `subjects` service,
 checking every render against the declaration (`host.rejected`) and every message against the
 host's validators (`host.invalid`): every screen, drawers, dialogs and refusals, a typed new
-counterparty and its default category, the sign rule, World subjects and contexts (the suggestion,
+counterparty and its default category, In or out and signs, World fields only with World, World subjects and contexts (the suggestion,
 names kept without World, a change signal), World's schedules (Upcoming and obligations, Settle it,
 a rent change, without World, a new day, deletion, another currency), splits and portions, both kinds of transfer, settling
-from either side, Clear, Archive and Void with their reverts, Settings' currency (switching USD →
-EUR → HUF → USD redraws every screen and reads typed amounts each way), charts and
+from either side, Clear, Archive and Void with their reverts, each chart's currency (the person's
+for a new one, fixed once used, a chart in euros beside one in dollars, transfers refused between
+them), the person's region (switching to Germany redraws every screen, reads typed amounts its way
+and writes records its way), charts and
 ledger accounts, the attributions service (totals as subject and context, a period, lines and
 where they open, refused params, `forget`) and its change signals (the ids a committed change
 touched, nothing for an unrelated change or without `services.changes`), the obligations service
 (an expected flow open with its predicted amount, partly paid open, settled succeeded with its
 day, void canceled, a schedule World stopped canceled, unknown keys left out, refused params) and
 its signals (the keys a settlement, a void and World's change touched), the map's effects, the
-vocabularies and the sandbox sample.
+vocabularies and the sandbox sample (in US dollars whatever the person's currency).
 `scripts/verify-package.ts` runs the built archive as ToolBelt does, adds an account and a
 transaction through events and checks `money.sqlite` keeps the account, its opening entry and the
 transaction's balanced entry.

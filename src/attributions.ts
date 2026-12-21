@@ -16,13 +16,20 @@ export const ENTRY_SCREEN = "transactions";
 
 export type As = "subject" | "context";
 export type AboutParams = { ids: string[]; from?: string; to?: string; as: As; lines: number };
-/** One line: a portion of an income or expense posting, signed as money in (+) or out (−). */
-export type Line = { entry: number; date: string; amount: number; counterparty: string; account: string; chart: string; screen: string; select: string };
-export type About = { id: string; currency: string; decimals: number; spent: number; earned: number; portions: number; lines: Line[] };
+/** One line: a portion of an income or expense posting, signed as money in (+) or out (−), in its chart's currency. */
+export type Line = { entry: number; date: string; amount: number; currency: string; decimals: number; counterparty: string; account: string; chart: string; screen: string; select: string };
+/** What was spent and earned in one currency (API 1.1). */
+export type Total = { currency: string; decimals: number; spent: number; earned: number; portions: number };
+/**
+ * `currency`, `decimals`, `spent` and `earned` are the totals in the currency most of the id's
+ * portions are in (the first chart's on a tie or without any); `totals` gives every currency's, that one
+ * first (API 1.1). `portions` counts them all.
+ */
+export type About = { id: string; currency: string; decimals: number; spent: number; earned: number; portions: number; totals: Total[]; lines: Line[] };
 export type AboutAnswer = { as: As; from: string | null; to: string | null; items: About[] };
 
 /** One attributed portion, flattened with what a line shows; `kind` from its ledger account's type. */
-type Hit = { entry: number; posting: number; date: string; kind: "income" | "expense"; amount: number; subject: string | null; context: string | null; counterparty: string; account: string; chart: string };
+type Hit = { entry: number; posting: number; date: string; kind: "income" | "expense"; amount: number; currency: string; decimals: number; subject: string | null; context: string | null; counterparty: string; account: string; chart: string };
 
 const isId = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 200;
 
@@ -55,6 +62,7 @@ export function aboutParams(params: unknown): AboutParams {
 function hits(m: Money): Hit[] {
 	const ledgers = new Map(m.ledgers().map((l) => [l.id, l]));
 	const charts = new Map(m.charts().map((c) => [c.id, c.name]));
+	const currencies = new Map(m.charts().map((c) => [c.id, m.chartCurrency(c.id)]));
 	const labels = new Map<number, string>();
 	const label = (id: number) => labels.get(id) ?? (labels.set(id, m.ledgerLabel(id)), labels.get(id)!);
 	const counterparties = new Map(m.counterparties().map((c) => [c.id, c.name]));
@@ -73,6 +81,8 @@ function hits(m: Money): Hit[] {
 					date: e.date,
 					kind: l.type,
 					amount: x.amount,
+					currency: currencies.get(l.chart)?.code ?? "",
+					decimals: currencies.get(l.chart)?.decimals ?? 2,
 					subject: x.subject,
 					context: x.context,
 					counterparty: e.counterparty !== null ? (counterparties.get(e.counterparty) ?? "") : "",
@@ -87,23 +97,33 @@ function hits(m: Money): Hit[] {
 
 /**
  * What Money's books say about each subject id: spent (expense portions, debit positive, so a
- * refund takes it down) and earned (income portions, credit turned positive) in the home
- * currency's minor units, between `from` and `to` (inclusive, by the entry's date), with how many
- * portions name it and the latest lines.
+ * refund takes it down) and earned (income portions, credit turned positive) in minor units of
+ * each chart's currency, between `from` and `to` (inclusive, by the entry's date), with how many
+ * portions name it and the latest lines. Amounts in different currencies are never added up.
  */
 export function about(m: Money, q: AboutParams): AboutAnswer {
-	const c = m.currency();
+	const personal = m.chartCurrency(m.charts()[0].id);
 	const all = hits(m).filter((h) => (!q.from || h.date >= q.from) && (!q.to || h.date <= q.to));
 	const items = q.ids.map((id): About => {
 		const mine = all.filter((h) => (q.as === "subject" ? h.subject : h.context) === id);
+		const byCurrency = new Map<string, Total>();
+		for (const h of mine) {
+			const t = byCurrency.get(h.currency) ?? (byCurrency.set(h.currency, { currency: h.currency, decimals: h.decimals, spent: 0, earned: 0, portions: 0 }), byCurrency.get(h.currency)!);
+			if (h.kind === "expense") t.spent += h.amount;
+			else t.earned -= h.amount;
+			t.portions++;
+		}
+		const totals = [...byCurrency.values()].sort((a, b) => b.portions - a.portions || Number(b.currency === personal.code) - Number(a.currency === personal.code) || a.currency.localeCompare(b.currency));
+		const main = totals[0] ?? { currency: personal.code, decimals: personal.decimals, spent: 0, earned: 0, portions: 0 };
 		return {
 			id,
-			currency: c.code,
-			decimals: c.digits,
-			spent: mine.filter((h) => h.kind === "expense").reduce((s, h) => s + h.amount, 0),
-			earned: mine.filter((h) => h.kind === "income").reduce((s, h) => s - h.amount, 0),
+			currency: main.currency,
+			decimals: main.decimals,
+			spent: main.spent,
+			earned: main.earned,
 			portions: mine.length,
-			lines: mine.slice(0, q.lines).map((h) => ({ entry: h.entry, date: h.date, amount: -h.amount, counterparty: h.counterparty, account: h.account, chart: h.chart, screen: ENTRY_SCREEN, select: String(h.entry) })),
+			totals,
+			lines: mine.slice(0, q.lines).map((h) => ({ entry: h.entry, date: h.date, amount: -h.amount, currency: h.currency, decimals: h.decimals, counterparty: h.counterparty, account: h.account, chart: h.chart, screen: ENTRY_SCREEN, select: String(h.entry) })),
 		};
 	});
 	return { as: q.as, from: q.from ?? null, to: q.to ?? null, items };
@@ -119,14 +139,13 @@ export function fingerprints(m: Money): Map<string, string> {
 	const add = (id: string | null, as: As, h: Hit) => {
 		if (id === null) return;
 		const list = parts.get(id) ?? (parts.set(id, []), parts.get(id)!);
-		list.push(`${as}|${h.entry}|${h.posting}|${h.date}|${h.kind}|${h.amount}|${h.counterparty}|${h.account}|${h.chart}`);
+		list.push(`${as}|${h.entry}|${h.posting}|${h.date}|${h.kind}|${h.amount}|${h.currency}|${h.counterparty}|${h.account}|${h.chart}`);
 	};
 	for (const h of hits(m)) {
 		add(h.subject, "subject", h);
 		add(h.context, "context", h);
 	}
-	const c = m.currency();
-	return new Map([...parts].map(([id, list]) => [id, `${c.code}:${c.digits}\n${list.join("\n")}`]));
+	return new Map([...parts].map(([id, list]) => [id, list.join("\n")]));
 }
 
 /** The ids whose fingerprint differs between two readings. */

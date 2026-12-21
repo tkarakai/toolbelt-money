@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "id": "money",
   "name": "Money",
-  "description": "Your money, typed in: charts of accounts for you and any business you run, financial accounts (bank, card, cash, loans), journal entries with their postings and what each part was for, counterparties, monetary obligations (invoices and other money owed), and links to documents such as receipts, in one home currency written the way it usually is, with a history of every change. With World, it says which people, things and projects money was for, and shows World what was spent on each.",
+  "description": "Your money, typed in: charts of accounts for you and any business you run, financial accounts (bank, card, cash, loans), journal entries with their postings and what each part was for, counterparties, monetary obligations (invoices and other money owed), and links to documents such as receipts, each chart of accounts in its own currency, amounts and dates written the way your region writes them, with a history of every change. With World, it says which people, things and projects money was for, and shows World what was spent on each.",
   "icon": "wallet",
   "version": "0.0.0",
   "protocol": 3,
@@ -12,7 +12,7 @@
   "entry": "index.js",
   "repo": "tkarakai/toolbelt-money",
   "requires": {
-    "host": ">=0.41.0",
+    "host": ">=0.49.0",
     "bun": ">=1.3.0",
     "platforms": [
       "portable"
@@ -25,7 +25,8 @@
       "ui.rich-fields",
       "ui.row-pane",
       "ui.action-key",
-      "agent.lists"
+      "agent.lists",
+      "ui.typed-values"
     ],
     "optional": [
       "event.unchanged",
@@ -35,14 +36,15 @@
       "ui.list-open",
       "agent.required-fields",
       "services",
-      "services.changes"
+      "services.changes",
+      "preferences"
     ]
   },
   "services": {
     "provides": [
       {
         "id": "attributions",
-        "api": "1.0.0",
+        "api": "1.1.0",
         "title": "What money went to",
         "description": "For your people, things, arrangements and events in World: what Money's books say was spent on and earned from each, with the latest journal entries. Plugins you allow read these totals; they can't change your books."
       },

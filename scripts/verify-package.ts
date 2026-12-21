@@ -62,8 +62,9 @@ try {
 				event(A, "save-account", "save-account", { dialog: "account-new" });
 			}
 			if (msg.type === "render" && msg.surface === A && step === "save-account" && table(msg).rows.length === 1) {
-				// The currency comes from the Mac's region (USD on Linux): only the figure is checked.
-				if (!table(msg).rows[0].cells.balance.text.endsWith("1,250.00")) throw Error(`Expected the new account's balance, got ${JSON.stringify(table(msg).rows[0].cells)}`);
+				// Amounts are typed values ToolBelt writes by the person's region, in the chart's currency.
+				const balance = table(msg).rows[0].cells.balance.text;
+				if (balance?.typed !== "money" || balance.minor !== 125_000 || balance.currency !== "USD") throw Error(`Expected the new account's balance, got ${JSON.stringify(table(msg).rows[0].cells)}`);
 				step = "open-transactions";
 				send({ type: "open", surface: T, instance: "person" });
 			}
@@ -85,7 +86,8 @@ try {
 			}
 			if (msg.type === "render" && msg.surface === T && step === "save-transaction" && table(msg).rows.length === 1) {
 				const cells = table(msg).rows[0].cells;
-				if (cells.counterparty.text !== "Greenleaf Market" || !/^−\D*45\.20$/.test(cells.amount.text)) throw Error(`Expected the new transaction on the screen, got ${JSON.stringify(cells)}`);
+				const amount = cells.amount.text;
+				if (cells.counterparty.text !== "Greenleaf Market" || amount?.typed !== "money" || amount.minor !== -4_520 || amount.currency !== "USD") throw Error(`Expected the new transaction on the screen, got ${JSON.stringify(cells)}`);
 				step = "prepare";
 				send({ type: "prepare", requestId: "verify", reason: "upgrade" });
 			}

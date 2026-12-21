@@ -1,6 +1,9 @@
 // Fictional charts, accounts, counterparties, transactions and obligations a sandboxed profile
 // starts with (ToolBelt's sandbox mode), so a developer or a demo sees full screens. Never the
-// person's own data. Amounts are in the currency's major units; days count back from today.
+// person's own data. Amounts are in US dollars (major units); days count back from today.
+
+/** The currency every sample chart keeps its books in, whatever the person's currency: amounts below are US dollars. */
+export const SAMPLE_CURRENCY = "USD";
 
 /** Charts besides the person's own, each with a business's default categories. */
 export const SAMPLE_CHARTS: { name: string }[] = [{ name: "Northwind Studio Ltd" }];

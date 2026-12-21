@@ -25,20 +25,29 @@ export const DATE_RANGES = Object.entries(L.dateRanges).map(([value, label]) => 
 export const STATUS_OPTIONS = [{ value: UPCOMING, label: UPCOMING_LABEL }, ...Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))];
 export const DIRECTION_OPTIONS = Object.entries(DIRECTION_LABELS).map(([value, label]) => ({ value, label }));
 const KIND_OPTIONS = ACCOUNT_KINDS.map((k) => ({ value: k.value, label: ACCOUNT_KIND_LABELS[k.value].label }));
+/** The In or out field's options. */
+export const FLOW_OPTIONS = [
+	{ value: "out", label: L.flowOut },
+	{ value: "in", label: L.flowIn },
+];
 
-const AMOUNT = `The amount, as the person writes it in the home currency's format (Settings: "1,234.56" with USD, "1.234,56" with EUR); a plain number ("1234.56") works with any. Without a sign it follows the ${N.ledger}: money out for an expense ${N.ledger} or none, money in for an income one. "-45.20" is always money out and "+45.20" money in (a refund, a deposit).`;
+/** Every amount is in its chart of accounts' currency; agents write it in plain digits with "." and the code. */
+const MONEY = `in the ${N.chart}'s currency, in plain digits with "." as the decimal mark and its code ("45.20 USD")`;
+const AMOUNT = `How much, ${MONEY}, without a sign: ${L.flow} says which way it moved. A negative amount is money out.`;
+const FLOW = `"out": money out of the ${N.account} (spending, a payment); "in": money into it (income, a refund, a deposit). Unless set, an income ${N.ledger} makes it "in", anything else "out".`;
 const COUNTERPARTY = `Who the money went to or came from, by name (Vocabulary "counterparty-names"), or a new name, which adds that ${N.counterparty}. Picking one with a default ${N.ledger} fills in its ${L.category} field when that is empty.`;
 const CATEGORY = `What it was for: an income or expense ${N.ledger} of the ${N.account}'s ${N.chart}, by label (Vocabulary "categories"; "Food: Groceries" for one under a parent account), or "" for none (Uncategorized income or expenses). They are made in Settings.`;
 const DATE = `The day the money moved: today or earlier, not before the ${N.account} opened.`;
 const CLEARED = "On when the bank shows it (on the statement): the cleared balance counts only these.";
-const TRANSFER_AMOUNT = 'How much moved from From to To, as the person writes it ("500", "1,250.00"); always positive.';
+const TRANSFER_AMOUNT = `How much moved from From to To, ${MONEY}; always positive. Both ${N.accounts} keep the same currency.`;
 const SUBJECT = `The World thing it was for (the car, the house, a person), by World's id or label (Vocabulary "world-things"), or "" for none. Naming one classifies it.`;
 const CONTEXT = `The World arrangement or event it was part of (a lease, an insurance, a trip), by World's id or label (Vocabulary "world-contexts"), or "" for none. Picking one may suggest its ${N.Subject.toLowerCase()}.`;
 const PORTIONS_FACT = `The ${N.posting}'s attribution has several ${N.portions}: they're changed in the drawer's ${N.Attribution}.`;
-const CLASSIFIED = `On once someone has said what it was for; off is unclassified. On with neither a ${N.Subject.toLowerCase()} nor a ${N.Context.toLowerCase()}: about nothing in particular.`;
+const WORLD_FACT = `World is connected, or its attribution names something in World: its ${N.Subject}, ${N.Context} and Classified fields show.`;
+const CLASSIFIED =  `On once someone has said what it was for; off is unclassified. On with neither a ${N.Subject.toLowerCase()} nor a ${N.Context.toLowerCase()}: about nothing in particular.`;
 
 /** A transaction's facts, which its row's actions, fields and drawer depend on. A true-or-false fact left out is false. */
-export const transactionFacts = (f: { cleared: boolean; transfer: boolean; split: boolean; cross: boolean; portions: boolean; category: boolean; suggested: boolean }): Facts =>
+export const transactionFacts = (f: { cleared: boolean; transfer: boolean; split: boolean; cross: boolean; portions: boolean; category: boolean; suggested: boolean; world: boolean }): Facts =>
 	Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 export const accountFacts = (a: { archived: boolean }, used: boolean): Facts => ({ ...(a.archived && { archived: true }), ...(used && { used: true }) });
 export const obligationFacts = (o: { void: boolean; estimate?: boolean; occurrence: string | null }, settled: boolean, paid: boolean): Facts => ({ ...(o.void && { void: true }), ...(settled && { settled: true }), ...(paid && { paid: true }), ...(o.estimate && { estimate: true }), ...(o.occurrence !== null && { scheduled: true }) });
@@ -59,7 +68,7 @@ const ACCOUNT_FIELDS = {
 	name: { label: L.name, type: "text" as const, describe: "The financial account's name as the person calls it (Everyday checking, Visa card, Wallet)." },
 	kind: { label: L.kind, type: "select" as const, options: KIND_OPTIONS, describe: "Checking, savings, cash and other are assets; credit cards and loans are liabilities." },
 	chart: { label: L.chart, type: "select" as const, options: { vocabulary: "charts" }, describe: `Whose books it is in (Vocabulary "charts"): the person's or a company's. It can move only before it has ${N.entries}.` },
-	opening: { label: L.opening, type: "text" as const, describe: 'What was in it on its opening date ("1,250.00"); negative for what is owed, as on a credit card or a loan ("-830.00"). Kept as an opening entry against the Opening balances of its chart of accounts.' },
+	opening: { label: L.opening, type: "money" as const, describe: `What was in it on its opening date, ${MONEY}; negative for what is owed, as on a credit card or a loan ("-830.00 USD"). Kept as an opening entry against the Opening balances of its ${N.chart}.` },
 	opened: { label: L.opened, type: "datetime" as const, time: false, describe: `The day its opening balance was true: no ${N.entry} can be before it.` },
 	arrangement: { label: L.arrangement, type: "combobox" as const, options: { vocabulary: "world-arrangements" }, describe: 'The banking relationship in World (Vocabulary "world-arrangements"), or "" for none.' },
 	notes: { label: L.notes, type: "textarea" as const },
@@ -75,20 +84,20 @@ const OBLIGATION_FIELDS = {
 	chart: { label: L.chart, type: "select" as const, options: { vocabulary: "charts" }, describe: `Whose books (Vocabulary "charts"): its ${N.entity} is the creditor or the debtor.` },
 	counterparty: { label: L.counterparty, type: "combobox" as const, options: { vocabulary: "counterparty-names" }, freeform: true, describe: `The other party, by name (Vocabulary "counterparty-names"), or a new name, which adds that ${N.counterparty}.` },
 	reference: { label: L.reference, type: "text" as const, describe: "The invoice's number or a name for it (INV-2231, December rent)." },
-	amount: { label: L.original, type: "text" as const, describe: `The original amount owed, as the person writes it in the home currency's format ("1,800.00" with USD); always positive. Credits and fees are ${N.adjustments}.` },
+	amount: { label: L.original, type: "money" as const, describe: `The original amount owed, ${MONEY}; always positive. Credits and fees are ${N.adjustments}.` },
 	due: { label: L.due, type: "datetime" as const, time: false, describe: "The day it is due." },
 	context: { label: L.context, type: "combobox" as const, options: { vocabulary: "world-contexts" }, describe: `The World arrangement or event it comes from (a lease, a job), or "" for none.` },
 	notes: { label: L.notes, type: "textarea" as const },
 };
 const PORTION_FIELDS = {
-	amount: { label: L.amount, type: "text" as const, describe: `This ${N.portion}'s part of the ${N.posting}, as the person writes it; the first other ${N.portion} takes up the difference.` },
+	amount: { label: L.amount, type: "money" as const, describe: `This ${N.portion}'s part of the ${N.posting}, ${MONEY}, without a sign; the first other ${N.portion} takes up the difference.` },
 	subject: { label: L.subject, type: "combobox" as const, options: { vocabulary: "world-things" }, describe: SUBJECT },
 	context: { label: L.context, type: "combobox" as const, options: { vocabulary: "world-contexts" }, describe: CONTEXT },
 	classified: { label: L.classified, type: "switch" as const, describe: CLASSIFIED },
 };
 const SPLIT_FIELDS = {
 	ledger: { label: L.splitTo, type: "combobox" as const, options: { vocabulary: "split-targets" }, required: true, describe: `A ${N.ledger} of the ${N.account}'s ${N.chart}: an income or expense one, or another ${N.account} (a transfer), by label (Vocabulary "split-targets").` },
-	amount: { label: L.amount, type: "text" as const, describe: `The ${N.posting}'s amount as the person writes it: unsigned is spending (money out of the ${N.account}), "+" money in. The ${N.account}'s amount takes it up.` },
+	amount: { label: L.amount, type: "money" as const, describe: `What went to it, ${MONEY}: positive goes the way the ${N.account}'s money went (spent on it for money out, earned from it for money in), negative the other way (money back). The ${N.account}'s amount takes it up.` },
 	memo: { label: L.memo, type: "text" as const },
 	subject: { label: L.subject, type: "combobox" as const, options: { vocabulary: "world-things" }, describe: SUBJECT, when: { portions: false } },
 	context: { label: L.context, type: "combobox" as const, options: { vocabulary: "world-contexts" }, describe: CONTEXT, when: { portions: false } },
@@ -117,7 +126,7 @@ export const ui = declarePlugin({
 			},
 			tables: {
 				transactions: {
-					row: `A ${N.entry}, titled by its ${N.counterparty} (or Transfer to/from the other ${N.account}), with its date, ${N.ledger}, ${N.account} and amount seen from that ${N.account} (negative: money out).`,
+					row: `A ${N.entry}, titled by its ${N.counterparty} (or Transfer to/from the other ${N.account}) with its ${N.ledger} under it, its ${N.account}, date and amount seen from that ${N.account} (negative: money out; "+": money in), in its ${N.chart}'s currency.`,
 					facts: {
 						cleared: { describe: `The bank has cleared its ${N.posting} on this ${N.account}.` },
 						transfer: { describe: `A transfer between two ${N.accounts}; across two ${N.charts}, each books it with its own counter-account.` },
@@ -126,6 +135,7 @@ export const ui = declarePlugin({
 						portions: { describe: `Its one income or expense ${N.posting}'s attribution has several ${N.portions}: the drawer lists them.` },
 						category: { describe: `It has income or expense ${N.postings} to attribute.` },
 						suggested: { describe: `It looks like it pays an open ${N.obligation} (same ${N.counterparty}, about the amount outstanding, near the due day): its drawer's Settles names it, and Settle it confirms.` },
+						world: { describe: WORLD_FACT },
 					},
 					forms: ["transaction", "transfer"],
 					lists: {
@@ -160,7 +170,7 @@ export const ui = declarePlugin({
 			tables: { counterparties: { row: `A ${N.counterparty}, titled by its name.`, forms: ["counterparty"] } },
 		},
 		[surface(OBLIGATIONS)]: {
-			purpose: `${N.Obligations} (invoices; World's schedules once due): who owes whom, when, what is outstanding. ${N.Expecteds}: what the schedules predict. No Status filter: both, unpaid.`,
+			purpose: `${N.Obligations} (invoices; World's schedules once due), grouped by overdue, due within a week and later, with what is outstanding. ${N.Expecteds}: what schedules predict.`,
 			filters: {
 				status: { label: L.statusFilter, options: STATUS_OPTIONS },
 				direction: { label: L.directionFilter, options: DIRECTION_OPTIONS },
@@ -190,11 +200,10 @@ export const ui = declarePlugin({
 			},
 		},
 		[surface(SETTINGS)]: {
-			purpose: `Settings: the home currency every amount is in, and the ${N.Charts.toLowerCase()} (one per ${N.entity}) with their ${N.ledgers}.`,
-			forms: ["currency"],
+			purpose: `Settings: the ${N.Charts.toLowerCase()} (one per ${N.entity}, each in its own currency) with their ${N.ledgers}.`,
 			tables: {
 				charts: {
-					row: `A ${N.chart}, titled by its name, with its ${N.entity}.`,
+					row: `A ${N.chart}, titled by its name, with its ${N.entity} and currency.`,
 					facts: { used: { describe: `It has ${N.accounts}, ${N.entries} or ${N.obligations}.` }, first: { describe: "It is first." }, last: { describe: "It is last." }, only: { describe: `It is the only ${N.chart}.` } },
 				},
 				ledgers: {
@@ -266,8 +275,8 @@ export const ui = declarePlugin({
 		unvoid: { effect: "write", label: L.unvoid, on: "rows:obligations", when: { void: true }, icon: "rotate-ccw", revertible: true },
 		"delete-obligation": { effect: "destructive", label: L.delete, on: "rows:obligations", confirm: `Delete this ${N.obligation} for good, with its ${N.settlements} and ${N.adjustments}? The ${N.entries} stay.`, icon: "trash-2", tone: "destructive" },
 		// ── Settings ──
-		"new-chart": { effect: "view", label: L.newChart, on: `page:${SETTINGS}`, opens: "chart", icon: "plus", describe: `Adds a ${N.chart} for a ${N.entity} (a company), with default income and expense ${N.ledgers}. It opens its dialog, whose Save adds it.` },
-		"edit-chart": { effect: "view", label: L.edit, on: "rows:charts", opens: "chart", icon: "pencil", inline: true, describe: `Changes the name or ${N.entity} of a ${N.chart}.` },
+		"new-chart": { effect: "view", label: L.newChart, on: `page:${SETTINGS}`, opens: "chart", icon: "plus", describe: `Adds a ${N.chart} for a ${N.entity} (a company), in a currency, with default income and expense ${N.ledgers}. It opens its dialog, whose Save adds it.` },
+		"edit-chart": { effect: "view", label: L.edit, on: "rows:charts", opens: "chart", icon: "pencil", inline: true, describe: `Changes the name, ${N.entity} or (before it has ${N.entries}) currency of a ${N.chart}.` },
 		"save-chart": { effect: "write", describe: `The ${N.chart} dialog's Save: adds it, or changes it.` },
 		"delete-chart": { effect: "destructive", label: L.delete, on: "rows:charts", when: { used: false, only: false }, confirm: `Delete this ${N.chart} with its ${N.ledgers}?`, icon: "trash-2", tone: "destructive" },
 		"move-chart-up": { effect: "write", label: L.moveUp, on: "rows:charts", when: { first: false }, icon: "arrow-up" },
@@ -282,7 +291,7 @@ export const ui = declarePlugin({
 		"move-down": { effect: "write", label: L.moveDown, on: "rows:ledgers", when: { last: false, fixed: false }, icon: "arrow-down" },
 	},
 	dialogs: {
-		"transaction-new": { title: L.newTransactionTitle, forms: ["transaction-draft"], submit: ["save-transaction"] },
+		"transaction-new": { title: L.newTransactionTitle, forms: ["transaction-draft"], submit: ["save-transaction"], facts: { world: { describe: WORLD_FACT } } },
 		"transfer-new": { title: L.newTransferTitle, forms: ["transfer-draft"], submit: ["save-transfer"] },
 		"split-new": { title: L.addSplitTitle, forms: ["split-draft"], submit: ["save-split"], facts: { portions: { describe: PORTIONS_FACT } } },
 		"split-edit": { title: L.editSplitTitle, forms: ["split-draft"], submit: ["save-split-edit"], facts: { portions: { describe: PORTIONS_FACT } } },
@@ -296,7 +305,7 @@ export const ui = declarePlugin({
 		"obligation-new": { title: L.newObligationTitle, forms: ["obligation-draft"], submit: ["save-obligation"] },
 		"settle-obligation": { title: L.settleWithTitle, forms: ["settle-obligation-draft"], submit: ["save-settle-obligation"] },
 		"adjustment-new": { title: L.addAdjustmentTitle, forms: ["adjustment-draft"], submit: ["save-adjustment"] },
-		chart: { title: "{title}", forms: ["chart-draft"], submit: ["save-chart"] },
+		chart: { title: "{title}", forms: ["chart-draft"], submit: ["save-chart"], facts: { locked: { describe: `It has ${N.entries} or ${N.obligations}: its currency is fixed.` } } },
 		ledger: { title: "{title}", forms: ["ledger-draft"], submit: ["save-ledger"], facts: { editing: { describe: `It changes a ${N.ledger} that is there.` }, fixed: { describe: `A system ${N.ledger} or a ${N.account}'s: only its name changes.` } } },
 		"ledger-delete": { title: L.deleteLedgerTitle, forms: ["ledger-move"], submit: ["confirm-delete-ledger"] },
 	},
@@ -307,13 +316,14 @@ export const ui = declarePlugin({
 			when: { transfer: false },
 			fields: {
 				counterparty: { label: L.counterparty, type: "combobox", options: { vocabulary: "counterparty-names" }, freeform: true, describe: COUNTERPARTY },
-				amount: { label: L.amount, type: "text", describe: `${AMOUNT} With several ${N.postings}, a new amount puts the difference on a ${N.posting} to Uncategorized income or expenses.` },
-				date: { label: L.date, type: "datetime", time: false, describe: DATE },
+				amount: { label: L.amount, type: "money", describe: `${AMOUNT} With several ${N.postings}, a new amount puts the difference on a ${N.posting} to Uncategorized income or expenses.` },
+				flow: { label: L.flow, type: "select", options: FLOW_OPTIONS, describe: `"out": money out of this ${N.account}; "in": money into it. Changing it turns the amount around.` },
 				category: { label: L.category, type: "combobox", options: { vocabulary: "categories" }, describe: CATEGORY, when: { split: false } },
-				subject: { label: L.subject, type: "combobox", options: { vocabulary: "world-things" }, describe: SUBJECT, when: { split: false, portions: false } },
-				context: { label: L.context, type: "combobox", options: { vocabulary: "world-contexts" }, describe: CONTEXT, when: { split: false, portions: false } },
-				classified: { label: L.classified, type: "switch", describe: CLASSIFIED, when: { split: false, portions: false } },
+				date: { label: L.date, type: "datetime", time: false, describe: DATE },
 				account: { label: L.account, type: "select", options: { vocabulary: "accounts" }, describe: `The ${N.account} it is seen from, by name (Vocabulary "accounts"): another of the same ${N.chart}.` },
+				subject: { label: L.subject, type: "combobox", options: { vocabulary: "world-things" }, describe: SUBJECT, when: { split: false, portions: false, world: true } },
+				context: { label: L.context, type: "combobox", options: { vocabulary: "world-contexts" }, describe: CONTEXT, when: { split: false, portions: false, world: true } },
+				classified: { label: L.classified, type: "switch", describe: CLASSIFIED, when: { split: false, portions: false, world: true } },
 				cleared: { label: L.cleared, type: "switch", describe: CLEARED },
 				notes: { label: L.notes, type: "textarea" },
 			},
@@ -324,7 +334,7 @@ export const ui = declarePlugin({
 			fields: {
 				from: { label: L.from, type: "select", options: { vocabulary: "accounts" }, describe: `The ${N.account} the money left.` },
 				to: { label: L.to, type: "select", options: { vocabulary: "accounts" }, describe: `The ${N.account} the money went to.` },
-				amount: { label: L.amount, type: "text", describe: TRANSFER_AMOUNT },
+				amount: { label: L.amount, type: "money", describe: TRANSFER_AMOUNT },
 				date: { label: L.date, type: "datetime", time: false, describe: DATE },
 				fromBooked: { label: L.bookedFrom, type: "combobox", options: { vocabulary: "booked" }, describe: `Across ${N.charts}: what the From ${N.account}'s ${N.chart} books it as (Vocabulary "booked": Between charts, or an income or expense ${N.ledger} such as Salaries).`, when: { cross: true } },
 				toBooked: { label: L.bookedTo, type: "combobox", options: { vocabulary: "booked" }, describe: `Across ${N.charts}: what the To ${N.account}'s ${N.chart} books it as (Between charts, or an income or expense ${N.ledger} such as Salary).`, when: { cross: true } },
@@ -336,23 +346,24 @@ export const ui = declarePlugin({
 		"transaction-draft": {
 			effect: "view",
 			fields: {
-				account: { label: L.account, type: "select", options: { vocabulary: "accounts" }, required: true, describe: `The ${N.account} it is on, by name (Vocabulary "accounts").` },
 				counterparty: { label: L.counterparty, type: "combobox", options: { vocabulary: "counterparty-names" }, freeform: true, describe: COUNTERPARTY },
-				amount: { label: L.amount, type: "text", describe: AMOUNT },
-				date: { label: L.date, type: "datetime", time: false, describe: `${DATE} Today unless set.` },
+				amount: { label: L.amount, type: "money", describe: AMOUNT },
+				flow: { label: L.flow, type: "select", options: FLOW_OPTIONS, describe: FLOW },
 				category: { label: L.category, type: "combobox", options: { vocabulary: "categories" }, describe: CATEGORY },
-				subject: { label: L.subject, type: "combobox", options: { vocabulary: "world-things" }, describe: SUBJECT },
-				context: { label: L.context, type: "combobox", options: { vocabulary: "world-contexts" }, describe: CONTEXT },
+				date: { label: L.date, type: "datetime", time: false, describe: `${DATE} Today unless set.` },
+				account: { label: L.account, type: "select", options: { vocabulary: "accounts" }, required: true, describe: `The ${N.account} it is on, by name (Vocabulary "accounts"); the one last used unless set.` },
+				subject: { label: L.subject, type: "combobox", options: { vocabulary: "world-things" }, describe: SUBJECT, when: { world: true } },
+				context: { label: L.context, type: "combobox", options: { vocabulary: "world-contexts" }, describe: CONTEXT, when: { world: true } },
 				cleared: { label: L.cleared, type: "switch", describe: CLEARED },
 				notes: { label: L.notes, type: "textarea" },
-			},
-		},
-		"transfer-draft": {
+				},
+				},
+				"transfer-draft": {
 			effect: "view",
 			fields: {
 				from: { label: L.from, type: "select", options: { vocabulary: "accounts" }, required: true, describe: `The ${N.account} the money leaves.` },
 				to: { label: L.to, type: "select", options: { vocabulary: "accounts" }, required: true, describe: `The ${N.account} the money goes to, in this ${N.chart} or another (each ${N.chart} then books it as Between charts; change that in its drawer).` },
-				amount: { label: L.amount, type: "text", describe: TRANSFER_AMOUNT },
+				amount: { label: L.amount, type: "money", describe: TRANSFER_AMOUNT },
 				date: { label: L.date, type: "datetime", time: false, describe: `${DATE} Today unless set.` },
 				notes: { label: L.notes, type: "textarea" },
 			},
@@ -363,20 +374,20 @@ export const ui = declarePlugin({
 			effect: "view",
 			fields: {
 				obligation: { label: L.obligation, type: "select", options: { vocabulary: "open-obligations" }, required: true, describe: `The ${N.obligation} it pays (Vocabulary "open-obligations"): one of its ${N.chart}, owed in the direction the money moved.` },
-				amount: { label: L.amount, type: "text", describe: `How much of it to apply, as the person writes it; what's outstanding (or what's left of the ${N.entry}) unless set.` },
+				amount: { label: L.amount, type: "money", describe: `How much of it to apply, ${MONEY}; what's outstanding (or what's left of the ${N.entry}) unless set.` },
 			},
 		},
 		"settle-obligation-draft": {
 			effect: "view",
 			fields: {
 				posting: { label: L.transaction, type: "select", options: { vocabulary: "settle-postings" }, required: true, describe: `The ${N.posting} that paid it (Vocabulary "settle-postings"): a ${N.entry}'s money in for one owed to the person, out for one they owe, in its ${N.chart}.` },
-				amount: { label: L.amount, type: "text", describe: `How much of it to apply; what's outstanding (or what's left of the ${N.entry}) unless set.` },
+				amount: { label: L.amount, type: "money", describe: `How much of it to apply, ${MONEY}; what's outstanding (or what's left of the ${N.entry}) unless set.` },
 			},
 		},
 		"adjustment-draft": {
 			effect: "view",
 			fields: {
-				amount: { label: L.amount, type: "text", describe: 'The change to what it claims: negative for a credit or discount ("-200"), positive for a fee.' },
+				amount: { label: L.amount, type: "money", describe: `The change to what it claims, ${MONEY}: negative for a credit or discount ("-200.00 USD"), positive for a fee.` },
 				date: { label: L.date, type: "datetime", time: false, describe: "The day it took effect; today unless set." },
 				reason: { label: L.reason, type: "textarea", describe: "Why (an agreed repair credit, a late fee)." },
 			},
@@ -389,18 +400,13 @@ export const ui = declarePlugin({
 		obligation: { effect: "write", fields: OBLIGATION_FIELDS },
 		"obligation-draft": { effect: "view", fields: OBLIGATION_FIELDS },
 		// ── Settings ──
-		currency: {
-			effect: "write",
-			fields: {
-				currency: { label: L.currency, type: "combobox", options: { vocabulary: "currencies" }, freeform: true, describe: `The currency every amount is in, by its ISO code (USD, EUR, GBP; Vocabulary "currencies", or any other ISO code). Amounts and dates show as that currency's locale writes them (USD "$1,234.56", EUR "1.234,56 €", HUF "1 234,56 Ft"), and typed amounts are read that way. Once amounts are kept, only a currency with as many decimals is taken.` },
-			},
-		},
 		"chart-draft": {
 			effect: "view",
 			fields: {
 				name: { label: L.name, type: "text", describe: `The name of the ${N.chart} (Personal, Acme Ltd).` },
 				entity: { label: L.entity, type: "combobox", options: { vocabulary: "world-things" }, describe: `Whose books these are: a World thing (Me, a company; Vocabulary "world-things"), or "" for none.` },
 				entityName: { label: L.entityName, type: "text", describe: `The ${N.entity}'s name when World isn't there.` },
+				currency: { label: L.currency, type: "combobox", options: { vocabulary: "currencies" }, describe: `The currency its books are kept in, by ISO code (Vocabulary "currencies"); the person's currency (Language & region) unless set. Fixed once it has ${N.entries} or ${N.obligations}.`, when: { locked: false } },
 			},
 		},
 		"ledger-draft": {
@@ -431,7 +437,7 @@ export const ui = declarePlugin({
 		"world-arrangements": { describe: "World's arrangements, by World's id", entries: () => lists.arrangements() },
 		"open-obligations": { describe: `${N.Obligations} still owed, by their ${N.counterparty}, reference and due date`, entries: () => lists.openObligations() },
 		"settle-postings": { describe: `${N.Entries} with money left to apply to ${N.obligations}: their date, ${N.counterparty}, amount and ${N.account}`, entries: () => lists.settlePostings() },
-		currencies: { describe: "Currencies, by ISO code", entries: () => lists.currencies() },
+		currencies: { describe: "Currencies ToolBelt knows, by ISO code", entries: () => lists.currencies() },
 	},
 });
 

@@ -55,24 +55,26 @@ still owed.
 
 With World, its **commitment schedules** come in by themselves: the rent your tenants pay you, the
 premium you pay your insurer, a variable utilities bill (by its estimate). **Expected flows** lists
-what they predict for the next 90 days ("Rent, Jan 2027: 2.000,00 € from Jordan Lee"), and each
+what they predict for the next 90 days ("Rent, Jan 2027: $2,000.00 from Jordan Lee"), and each
 becomes a monetary obligation on its day, with its arrangement as the context and its counterparty
 linked to the person or company in World. Change a schedule in World and what's still to come
 follows; what's already due or paid stays as it was. When an entry looks like it pays one (the same
 counterparty, about the amount, near the due day), its drawer says so: **Settle it** settles it and
 says what the payment was for (the arrangement and what it's about), unless you already have.
 
-**Settings** (ToolBelt's Settings → Plugin settings → Money) holds the **home currency** every
-amount is in, which starts as your region's (US dollars when it can't tell), the **charts of
-accounts** (one per person or business, optionally linked to World), and each chart's **ledger
-accounts**, optionally under a parent account one level deep (Food: Groceries). Deleting a ledger
+**Settings** (ToolBelt's Settings → Plugin settings → Money) holds the **charts of accounts** (one
+per person or business, optionally linked to World), each with its **currency** (yours from
+ToolBelt's Language & region to start; it can change until the chart has entries), and each
+chart's **ledger accounts**, optionally under a parent account one level deep (Food: Groceries). Deleting a ledger
 account in use asks where its postings go.
 
-- **Amounts and dates are written the currency's way.** Every amount and date on every screen
-  follows the home currency's usual format: "$1,234.56" and "Mar 3, 2027" for US dollars,
-  "1.234,56 €" and "3 Mar 2027" for euros, "1 234,56 Ft" and "2027 Mar 3" for forints. Type
-  amounts the same way ("1.234,56" or "1,5" with euros); a plain "1234.56" works with any currency.
-  Change the currency and every screen redraws in its format.
+- **Amounts and dates are written your region's way.** Every amount and date follows ToolBelt's
+  Settings → Language & region: the region decides how numbers and dates look, the currency only
+  its symbol and decimals ("$1,234.56" and "Mar 3, 2027" in the US, "1.234,56 US$" and "3 Mar 2027"
+  in Germany). Amount fields take amounts the same way. Change the region and every screen redraws.
+- **One currency per chart of accounts.** Each chart keeps its books in its own currency, and
+  every entry in it is in that currency. Moving money between charts in different currencies comes
+  later; World schedules in another currency than their chart's are named, not used.
 - **Nothing is overwritten.** Money keeps every version of everything you change, with when it
   changed. A drawer's **History** shows recent changes and can revert them.
 - **World** is optional. With it, Money's subject, context, entity and arrangement fields list
