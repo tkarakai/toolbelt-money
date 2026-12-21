@@ -274,7 +274,7 @@ function attributionCard(n: Names, s: Seen, facts: ReturnType<typeof factsOf>): 
 	return {
 		type: "card",
 		title: N.Attribution,
-		description: `What each part was for, from World: a ${N.Subject.toLowerCase()} and a ${N.Context.toLowerCase()}.`,
+		description: `What each part was for, from World: a ${N.Subject.toLowerCase()}, and a ${N.Context.toLowerCase()}: ${N.contextIs} it was part of.`,
 		children: [
 			{
 				type: "list",

@@ -1,6 +1,6 @@
 // Money's screens on the SDK's fake host: every render is checked against the declaration (the map
 // agents read), and every change goes through the events the person's screen or an agent sends.
-// World is a fake `subjects` service (API 1.4); its things, arrangements and happenings are fictional.
+// World is a fake `subjects` service (API 1.6); its things, arrangements and events are fictional.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,10 +33,10 @@ const WORLD: Subject[] = [
 	{ id: "1", type: "thing", name: "Me", self: true },
 	{ id: "2", type: "thing", name: "Honda Civic" },
 	{ id: "3", type: "arrangement", name: "Car lease", about: ["2"] },
-	{ id: "4", type: "happening", name: "Summer trip" },
+	{ id: "4", type: "event", name: "Summer trip" },
 	{ id: "5", type: "thing", name: "Northwind Studio" },
 ];
-const world = (api = "1.4.0"): FakeService => ({
+const world = (api = "1.6.0"): FakeService => ({
 	state: { state: "available", provider: { id: "world", name: "World", version: "0.4.0", api } },
 	methods: {
 		arrangements: () => ({ arrangements: details ?? subjects.filter((s) => s.type === "arrangement").map(arrangement) }),
@@ -259,7 +259,7 @@ test("New transaction: a subject and a context from World attribute it; picking 
 	expect(fields(r.pane.find((n: any) => n.type === "form"))).toMatchObject({ subject: "2", context: "3", classified: true });
 	// World names are remembered for when World isn't there.
 	expect(withMoney((m) => m.store.seen("2")?.name)).toBe("Honda Civic");
-	// A happening suggests nothing: World doesn't say who was in it.
+	// An event suggests nothing: World doesn't say who was in it.
 	await event(T, "new-transaction", {});
 	await draft(T, "transaction-draft", "context", "Summer trip");
 	expect(fields(dialogForm())).toMatchObject({ context: "4", subject: "" });

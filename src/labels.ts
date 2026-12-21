@@ -56,6 +56,8 @@ export const N = {
 	Subject: "Subject",
 	context: "context",
 	Context: "Context",
+	/** What a context is (LifeOR2 §10.3): what the money was part of. */
+	contextIs: "an arrangement or an event",
 	document: "document",
 	documents: "documents",
 	Documents: "Documents",

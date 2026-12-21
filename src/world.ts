@@ -1,5 +1,5 @@
-// World's subjects, as Money uses them: the `subjects` service (World provides it, API 1.1 or
-// later) names the things (Me, a company, the car), arrangements and happenings that charts,
+// World's subjects, as Money uses them: the `subjects` service (World provides it, API 1.6 or
+// later) names the things (Me, a company, the car), arrangements and events that charts,
 // financial accounts, counterparties, attributions and obligations link to. It is optional
 // (capability `services`): without World the screens show the names last seen (`Store.seen`).
 // With `services.changes`, World says when its subjects change and the catalog is asked again.
@@ -11,8 +11,8 @@ import { ServiceCallError, type Context, type VocabularyEntry } from "@toolbelt/
 import { parseArrangements, type ArrangementDetail } from "./schedules";
 
 export const SUBJECTS = "subjects";
-/** The `subjects` API Money is written for: 1.1 answers arrangements and happenings. */
-export const SUBJECTS_API = "1.1";
+/** The `subjects` API Money is written for: 1.6 answers arrangements and events (type `event`). */
+export const SUBJECTS_API = "1.6";
 /** The `subjects` API that answers arrangements in detail, with their subject things (`arrangements`). */
 export const ARRANGEMENTS_API = "1.4";
 /** The most subjects the catalog holds: `subjects.list`'s most. */
@@ -74,7 +74,7 @@ export function world(options: {
 	async function ask(c: Context) {
 		if (!canUse(c)) return;
 		try {
-			const r = await c.services.call<{ subjects?: unknown }>(SUBJECTS, "list", { limit: CATALOG_LIMIT, types: ["thing", "arrangement", "happening"], archived: true });
+			const r = await c.services.call<{ subjects?: unknown }>(SUBJECTS, "list", { limit: CATALOG_LIMIT, types: ["thing", "arrangement", "event"], archived: true });
 			const list = Array.isArray(r?.subjects) ? r.subjects.filter(isSubject).slice(0, CATALOG_LIMIT) : [];
 			const state = c.services.state(SUBJECTS);
 			// From 1.4: which things each arrangement is about, for suggestions. Without it, none.
@@ -109,7 +109,7 @@ export function world(options: {
 		return asking;
 	}
 
-	const of = (kind: SubjectKind) => (s: Subject) => (kind === "thing" ? s.type === "thing" : kind === "arrangement" ? s.type === "arrangement" : s.type === "arrangement" || s.type === "happening");
+	const of = (kind: SubjectKind) => (s: Subject) => (kind === "thing" ? s.type === "thing" : kind === "arrangement" ? s.type === "arrangement" : s.type === "arrangement" || s.type === "event");
 
 	return {
 		refresh,
@@ -146,7 +146,7 @@ export function world(options: {
 			if (id === null) return "";
 			return catalog?.subjects.find((s) => s.id === id)?.name ?? options.seen().get(id)?.name ?? kept ?? id;
 		},
-		/** The subject a context suggests: an arrangement's first subject thing World lists (subjects 1.4); none for a happening. */
+		/** The subject a context suggests: an arrangement's first subject thing World lists (subjects 1.4); none for an event. */
 		suggest(context: string | null): Subject | undefined {
 			const about = context === null ? undefined : catalog?.about.get(context);
 			const first = about?.find((id) => catalog!.subjects.some((s) => s.id === id && s.type === "thing"));
