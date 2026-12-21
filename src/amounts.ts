@@ -1,13 +1,15 @@
 // Money's units: the home currency and amounts in its minor unit (never floats), local dates,
 // and the text checks every record shares. Checks throw `Invalid` with words for the person.
+// Amounts and dates are written the way the home currency's locale writes them (currency.ts).
+import { currencyLocale, formatDate, formatMinor, readDecimal } from "./currency";
 import { Invalid } from "./store";
 
 // ── currency ────────────────────────────────────────────────────────────
 
-/** A currency: its ISO 4217 code, its name and how many digits its minor unit has. */
-export type Currency = { code: string; name: string; digits: number };
+/** A currency: its ISO 4217 code, its name, how many digits its minor unit has, and the locale its amounts are written in. */
+export type Currency = { code: string; name: string; digits: number; locale: string };
 
-/** The currencies the Home currency field lists; any other ISO code can be typed. */
+/** The currencies the Home currency field lists (the one list Money has); any other ISO code can be typed. */
 export const CURRENCIES: Currency[] = (
 	[
 		["USD", "US dollar", 2], ["EUR", "Euro", 2], ["GBP", "British pound", 2], ["CAD", "Canadian dollar", 2], ["AUD", "Australian dollar", 2], ["NZD", "New Zealand dollar", 2],
@@ -18,7 +20,7 @@ export const CURRENCIES: Currency[] = (
 		["KES", "Kenyan shilling", 2], ["EGP", "Egyptian pound", 2], ["MXN", "Mexican peso", 2], ["BRL", "Brazilian real", 2], ["ARS", "Argentine peso", 2], ["CLP", "Chilean peso", 0],
 		["COP", "Colombian peso", 2], ["THB", "Thai baht", 2], ["MYR", "Malaysian ringgit", 2], ["IDR", "Indonesian rupiah", 2], ["PHP", "Philippine peso", 2], ["VND", "Vietnamese dong", 0], ["TWD", "New Taiwan dollar", 2],
 	] as [string, string, number][]
-).map(([code, name, digits]) => ({ code, name, digits }));
+).map(([code, name, digits]) => ({ code, name, digits, locale: currencyLocale(code) }));
 
 /** Where a new Money's currency comes from: the region of the Mac's locale. */
 const REGION_CURRENCY: Record<string, string> = {
@@ -39,8 +41,11 @@ export function defaultCurrency(locale: string = Intl.DateTimeFormat().resolvedO
 	}
 }
 
-/** A currency by its code (any case): a listed one, or any other ISO code with the digits ICU knows for it. */
-export function currencyOf(code: string): Currency | undefined {
+/**
+ * A currency by its code (any case): a listed one, or any other ISO code with the digits ICU knows
+ * for it, written in `macLocale` (the Mac's locale) when currency.ts has no locale for it.
+ */
+export function currencyOf(code: string, macLocale?: string): Currency | undefined {
 	const c = code.trim().toUpperCase();
 	const listed = CURRENCIES.find((x) => x.code === c);
 	if (listed) return listed;
@@ -48,7 +53,7 @@ export function currencyOf(code: string): Currency | undefined {
 	try {
 		const digits = new Intl.NumberFormat("en-US", { style: "currency", currency: c }).resolvedOptions().maximumFractionDigits ?? 2;
 		const name = new Intl.DisplayNames(["en"], { type: "currency", fallback: "code" }).of(c) ?? c;
-		return { code: c, name, digits };
+		return { code: c, name, digits, locale: currencyLocale(c, macLocale) };
 	} catch {
 		return undefined;
 	}
@@ -58,13 +63,15 @@ export function currencyOf(code: string): Currency | undefined {
 export const MAX_AMOUNT = 99_999_999_999_999;
 
 /**
- * An amount as people write it, in minor units, with the sign it was written with: "-45.20",
- * "1,234.56", "1.234,56", "1 234,56", "(12.50)", "$12", "€ 9,99", "+20". The last "." or ","
- * followed by up to the currency's digits is the decimal mark; a single one followed by exactly
- * three digits groups thousands (unless the currency has three). `sign` is -1 for "-" or
- * parentheses, 1 for "+", and 0 when none was written.
+ * An amount as people write it in the home currency's format, in minor units, with the sign it was
+ * written with. With EUR (de-DE) "1.234,56" is 1234.56 and "1,5" is 1.50; with USD (en-US)
+ * "1,234.56" is 1234.56. Spaces and apostrophes group digits in any locale ("1 234,56" in HUF,
+ * "1'234.50" in CHF); a single mark of the other kind that can't group ("12.50" with EUR) is read as
+ * the decimal mark (`readDecimal`). "(12.50)", "-$12", "€ 9,99", "12 EUR" and "+20" are fine. `sign`
+ * is -1 for "-" or parentheses, 1 for "+", and 0 when none was written.
  */
-export function parseAmount(v: unknown, digits: number, label = "An amount"): { minor: number; sign: -1 | 0 | 1 } {
+export function parseAmount(v: unknown, c: Currency, label = "An amount"): { minor: number; sign: -1 | 0 | 1 } {
+	const digits = c.digits;
 	if (typeof v === "number") {
 		if (!Number.isFinite(v)) throw new Invalid(`${label} must be a number.`);
 		const minor = Math.round(Math.abs(v) * 10 ** digits);
@@ -73,6 +80,7 @@ export function parseAmount(v: unknown, digits: number, label = "An amount"): { 
 		return { minor, sign: v < 0 ? -1 : 1 };
 	}
 	const written = String(v ?? "").trim();
+	const notNumber = () => new Invalid(`${label} must be a number, written as ${c.code} amounts are ("${amountText(123_456 * 10 ** Math.max(0, digits - 2), c)}"): "${written}".`);
 	let text = written.replace(/[\s\u00a0\u202f'’_]/g, "");
 	let sign: -1 | 0 | 1 = 0;
 	if (/^\(.*\)$/.test(text)) {
@@ -83,55 +91,29 @@ export function parseAmount(v: unknown, digits: number, label = "An amount"): { 
 	text = text.replace(/^[^\d.,+\-−]+/, "").replace(/[^\d.,+\-−]+$/, "");
 	const lead = text.match(/^[+\-−]/)?.[0] ?? text.match(/[+\-−]$/)?.[0];
 	if (lead) {
-		if (sign) throw new Invalid(`${label} must be a number: "${written}".`);
+		if (sign) throw notNumber();
 		sign = lead === "+" ? 1 : -1;
 		text = text.replace(/^[+\-−]|[+\-−]$/, "").replace(/^[^\d.,+\-−]+/, "").replace(/[^\d.,+\-−]+$/, "");
 	}
-	if (!text || !/^[\d.,]+$/.test(text) || !/\d/.test(text)) throw new Invalid(`${label} must be a number: "${written}".`);
-	const marks = [...text.matchAll(/[.,]/g)];
-	let whole = text;
-	let fraction = "";
-	if (marks.length) {
-		const last = marks.at(-1)!;
-		const after = text.slice(last.index! + 1);
-		const kinds = new Set(marks.map((m) => m[0]));
-		const sameKind = marks.filter((m) => m[0] === last[0]).length;
-		// A decimal mark: the last one, once, unless it groups three digits (and the currency doesn't take three).
-		const decimal = kinds.size > 1 ? sameKind === 1 : sameKind === 1 && !(after.length === 3 && digits !== 3) && after.length > 0;
-		if (decimal) {
-			whole = text.slice(0, last.index);
-			fraction = after;
-		}
-		// Grouping marks: groups of three digits after the first.
-		const groups = whole.split(/[.,]/);
-		if (groups.length > 1 && (groups.slice(1).some((g) => g.length !== 3) || !groups[0] || groups[0].length > 3)) throw new Invalid(`${label} must be a number: "${written}".`);
-		whole = groups.join("");
-	}
-	if (!/^\d*$/.test(fraction) || !/^\d*$/.test(whole)) throw new Invalid(`${label} must be a number: "${written}".`);
+	const read = readDecimal(text, c.locale);
+	if (!read) throw notNumber();
+	const { whole, fraction } = read;
 	if (fraction.length > digits) throw new Invalid(digits === 0 ? `${label} is in whole units: "${written}".` : `${label} has at most ${digits} decimals: "${written}".`);
 	const minor = Number((whole || "0") + fraction.padEnd(digits, "0"));
 	if (!Number.isSafeInteger(minor) || minor > MAX_AMOUNT) throw new Invalid(`${label} is too large: "${written}".`);
 	return { minor, sign };
 }
 
-const formats = new Map<string, Intl.NumberFormat>();
-function format(c: Currency, symbol: boolean): Intl.NumberFormat {
-	const k = `${c.code}:${symbol}`;
-	let f = formats.get(k);
-	if (!f) {
-		f = symbol
-			? new Intl.NumberFormat("en-US", { style: "currency", currency: c.code, currencyDisplay: "narrowSymbol", minimumFractionDigits: c.digits, maximumFractionDigits: c.digits })
-			: new Intl.NumberFormat("en-US", { minimumFractionDigits: c.digits, maximumFractionDigits: c.digits });
-		formats.set(k, f);
-	}
-	return f;
-}
-/** An amount in minor units as people read it: "-$1,234.56", "¥1,200"; with `plus`, "+$20.00" for money in. */
-export const money = (minor: number, c: Currency, plus = false) => `${plus && minor > 0 ? "+" : ""}${format(c, true).format(minor / 10 ** c.digits)}`.replace(/^-/, "−");
-/** An amount as its field shows it, for editing: "-1,234.56". */
-export const amountText = (minor: number, c: Currency) => format(c, false).format(minor / 10 ** c.digits);
+/** An amount in minor units as people read it in the currency's locale: "−$1,234.56", "−1.234,56 €", "¥1,200"; with `plus`, "+$20.00" for money in. */
+export const money = (minor: number, c: Currency, plus = false) => formatMinor(minor, c.code, c.digits, c.locale, { plus });
+/** An amount as its field shows it, for editing, in the currency's locale: "−1,234.56" (USD), "−1.234,56" (EUR). */
+export const amountText = (minor: number, c: Currency) => formatMinor(minor, c.code, c.digits, c.locale, { symbol: false });
 
 // ── dates ───────────────────────────────────────────────────────────────
+
+/** Where a date's words come from: a currency (its locale's order), or nothing for en-US's, as kept text (a schedule's reference) uses. */
+type Dated = Pick<Currency, "locale"> | undefined;
+const dateIn = (c: Dated) => c?.locale ?? "en-US";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** A local date for an epoch time. */
@@ -147,12 +129,12 @@ export function checkDate(v: string, label: string): string {
 	if (!DATE.test(date) || Number.isNaN(at) || localDate(at) !== date) throw new Invalid(`${label} isn't a date: "${v}".`);
 	return date;
 }
-/** Words for a local date: "Mar 3, 2027". */
-export const dateWords = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-/** "December 2026" for a local date. */
-export const monthWords = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+/** Words for a local date in the order the currency's locale writes dates: "Mar 3, 2027" (USD), "3 Mar 2027" (EUR, GBP), "2027 Mar 3" (HUF). */
+export const dateWords = (date: string, c: Dated) => formatDate(date.slice(0, 10), dateIn(c), "day");
+/** "December 2026" for a local date ("2026 December" with HUF). */
+export const monthWords = (date: string, c: Dated) => formatDate(date.slice(0, 10), dateIn(c), "month");
 /** "Jan 2027" for a local date: a monthly period's name. */
-export const periodWords = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", year: "numeric" });
+export const periodWords = (date: string, c: Dated) => formatDate(date.slice(0, 10), dateIn(c), "period");
 /** A local date `n` days later (earlier when negative), by the calendar. */
 export const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 

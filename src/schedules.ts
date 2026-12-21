@@ -135,10 +135,14 @@ function datesIn(f: ScheduleFields, lo: string, hi: string): string[] {
 	return ruleDates(f.recurrence, f.due, { ...(after && { after }), limit: 1000 }).filter((d) => d <= hi);
 }
 
-/** How a period is named: the month for monthly and yearly schedules, the day otherwise, nothing for once. */
+/**
+ * How a period is named: the month for monthly and yearly schedules, the day otherwise, nothing for
+ * once. A name kept in the reference (and the obligation's, which the person may edit), so in one
+ * form whatever the home currency: en-US's words ("Jan 2027").
+ */
 function periodName(f: ScheduleFields, date: string): string {
 	if (f.recurrence === null) return "";
-	return f.recurrence.freq === "monthly" || f.recurrence.freq === "yearly" ? periodWords(date) : dateWords(date);
+	return f.recurrence.freq === "monthly" || f.recurrence.freq === "yearly" ? periodWords(date, undefined) : dateWords(date, undefined);
 }
 
 /**

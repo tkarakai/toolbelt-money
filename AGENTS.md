@@ -26,8 +26,10 @@ documents accurate when behavior or contracts change; write maintenance referenc
   adds a revision that records when the fact was true and when it was recorded.
 - Concepts use LifeOR2's finance names (chart of accounts, ledger account, financial account, journal
   entry, posting, attribution, counterparty, obligation, …; see the glossary in
-  docs/architecture.md). Screen words live only in `src/labels.ts`.
-- Amounts are integers in the home currency's minor unit. Never store or sum floats.
+  docs/architecture.md), on screens too. Screen words live only in `src/labels.ts`.
+- Amounts are integers in the home currency's minor unit. Never store or sum floats. Amounts and dates
+  are shown and read in the home currency's locale (`src/amounts.ts` over `src/currency.ts`); never
+  hard-code a locale. `src/currency.ts` is identical in World: change both copies together.
 - Receipts are links to the person's files where they are. Never copy, move, rename or change
   those files.
 - World is optional: Money uses its `subjects` service (src/world.ts) and keeps the names last seen,

@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "id": "money",
   "name": "Money",
-  "description": "Your money, typed in: charts of accounts for you and any business you run, bank, card, cash and loan accounts, transactions with their splits and what each part was for, counterparties, invoices and other money owed, and links to receipts, in one home currency, with a history of every change. With World, it says which people, things and projects money was for, and shows World what was spent on each.",
+  "description": "Your money, typed in: charts of accounts for you and any business you run, financial accounts (bank, card, cash, loans), journal entries with their postings and what each part was for, counterparties, monetary obligations (invoices and other money owed), and links to documents such as receipts, in one home currency written the way it usually is, with a history of every change. With World, it says which people, things and projects money was for, and shows World what was spent on each.",
   "icon": "wallet",
   "version": "0.0.0",
   "protocol": 3,
@@ -44,7 +44,7 @@
         "id": "attributions",
         "api": "1.0.0",
         "title": "What money went to",
-        "description": "For your people, things, arrangements and happenings in World: what Money's books say was spent on and earned from each, with the latest transactions. Plugins you allow read these totals; they can't change your books."
+        "description": "For your people, things, arrangements and happenings in World: what Money's books say was spent on and earned from each, with the latest journal entries. Plugins you allow read these totals; they can't change your books."
       }
     ],
     "uses": [
@@ -61,14 +61,14 @@
   "screens": [
     {
       "id": "transactions",
-      "title": "Transactions",
+      "title": "Journal entries",
       "icon": "receipt",
       "default": true,
       "role": "content"
     },
     {
       "id": "accounts",
-      "title": "Accounts",
+      "title": "Financial accounts",
       "icon": "landmark",
       "role": "content"
     },
@@ -80,7 +80,7 @@
     },
     {
       "id": "obligations",
-      "title": "Obligations",
+      "title": "Monetary obligations",
       "icon": "file-text",
       "role": "content"
     },
