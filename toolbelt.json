@@ -4,7 +4,7 @@
   "name": "Money",
   "description": "Your money, typed in: charts of accounts for you and any business you run, financial accounts (bank, card, cash, loans), journal entries with their postings and what each part was for, counterparties, monetary obligations (invoices and other money owed), and links to documents such as receipts, each chart of accounts in its own currency, amounts and dates written the way your region writes them, with a history of every change. With World, it says which people, things and projects money was for, and shows World what was spent on each.",
   "icon": "wallet",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "protocol": 3,
   "agent": {
     "access": "act"
