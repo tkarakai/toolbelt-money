@@ -190,8 +190,9 @@ export const L = {
 	newCounterparty: `New ${N.counterparty}`,
 	newCounterpartyTitle: `New ${N.counterparty}`,
 	defaultLedger: `Default ${N.ledger}`,
+	noDefault: `No default ${N.ledger}`,
 	worldThing: "In World",
-	lastUsed: "Last",
+	lastUsed: "Last used",
 	// Monetary obligations
 	newObligation: "New",
 	newObligationTitle: `New ${N.obligation}`,
@@ -215,7 +216,7 @@ export const L = {
 	expectedIn: "Expected in",
 	expectedOut: "Expected out",
 	/** The groups of Monetary obligations, by how soon they're due. */
-	urgency: { overdue: "Overdue", soon: "Due within a week", later: "Due later", paid: "Settled", void: "Void" },
+	urgency: { overdue: "Overdue", soon: "Next 7 days", later: "Later", paid: "Settled", void: "Void" },
 	expectedTitle: (reference: string, amount: string | TypedValue, direction: "receivable" | "payable", party: string, estimate: boolean): TypedValue => ({
 		typed: "text",
 		parts: [`${reference}: ${estimate ? "about " : ""}`, amount, ` ${direction === "receivable" ? "from" : "to"} ${party}`],

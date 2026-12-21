@@ -275,6 +275,8 @@ export function factsOf(n: Names, s: Seen) {
 		split: shape === "split",
 		cross: shape === "transfer" && n.m.crossChart(s.entry),
 		portions: !!one && portionsOf(n, s.entry, one).length > 1,
+		// Subject, Context and Classified show with World, or when they name something in it.
+		world: n.w.connected() || (!!one && portionsOf(n, s.entry, one).some((p) => p.subject !== null || p.context !== null)),
 		category: cats.length > 0,
 		suggested: shape !== "transfer" && n.open.length > 0 && !!n.m.suggestSettlement(s.entry, n.open),
 	});
@@ -531,12 +533,15 @@ const draftCurrency = (n: Names, account: string) => n.cur(n.accounts.get(Number
 
 function transactionDialog(d: TransactionDraft, n: Names) {
 	const code = draftCurrency(n, d.account);
+	const facts: Record<string, boolean> = n.w.connected() || d.subject || d.context ? { world: true } : {};
 	return ui.dialog("transaction-new", {
-		submit: { label: L.save },
+	submit: { label: L.save },
+	facts,
 		children: [
 			...errorText(d.error),
 			ui.form("transaction-draft", {
-				values: { counterparty: d.counterparty, amount: moneyValue(d.amount, code), flow: d.flow, category: d.category, date: d.date, account: d.account, subject: d.subject, context: d.context, cleared: d.cleared, notes: d.notes },
+			facts,
+			values: { counterparty: d.counterparty, amount: moneyValue(d.amount, code), flow: d.flow, category: d.category, date: d.date, account: d.account, subject: d.subject, context: d.context, cleared: d.cleared, notes: d.notes },
 				fields: {
 					counterparty: { placeholder: `Choose or type a ${N.counterparty}…`, autofocus: true },
 					amount: { currency: code },
@@ -741,11 +746,12 @@ export function transactionsPage(n: Names, view: View, ctx: Context, draft: Draf
 				type: "table",
 				id: "transactions",
 				columns: [
-					{ key: "counterparty", title: L.counterparty, grow: true, minWidth: 180 },
+					// On a narrow screen the account goes first, then the running balance, then the date: the amount stays.
+					{ key: "counterparty", title: L.counterparty, grow: true, minWidth: 150 },
 					{ key: "account", title: L.account, width: 150, optional: true, priority: 10 },
-					{ key: "date", title: L.date, width: 116 },
-					{ key: "amount", title: L.amount, align: "right", width: 124 },
-					...(running ? [{ key: "balance", title: L.balance, align: "right" as const, width: 124, optional: true, priority: 5 }] : []),
+					{ key: "date", title: L.date, width: 108, priority: 5 },
+					{ key: "amount", title: L.amount, align: "right", width: 116, priority: 1 },
+					...(running ? [{ key: "balance", title: L.balance, align: "right" as const, width: 116, optional: true, priority: 7 }] : []),
 				],
 				actions: ui.rowActions("transactions"),
 				rows: shown.map((s) => transactionRow(n, s, ctx, monthOf.get(s.entry.date.slice(0, 7))!, running, receipts.get(s.entry.id) ?? 0)),
@@ -796,7 +802,7 @@ function accountRow(n: Names, a: Account, ctx: Context, balances: ReturnType<Mon
 	const chart = n.charts.get(a.chart);
 	return ui.row("accounts", {
 		id: String(a.id),
-		group: [{ id: String(a.chart), label: chart ? `${chart.name} · ${code}` : "—", icon: "book-open", ...(total && { summary: { label: L.total, value: total, column: "balance" } }) }],
+		group: [{ id: String(a.chart), label: chart ? (n.codes.length > 1 ? `${chart.name} · ${code}` : chart.name) : "—", icon: "book-open", ...(total && { summary: { label: L.total, value: total, column: "balance" } }) }],
 		facts,
 		cells: {
 			name: { text: a.name, icon: kind.icon, sub: kindLabel(a.kind), ...(a.archived && { tone: "muted" as const }) },
@@ -859,7 +865,9 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 	const chartTotal = new Map(shownCharts.map((ch) => [ch.id, amount(totals.get(ch.id)?.balance ?? 0, n.cur(ch.id))]));
 	const summary = archived
 		? plural(shown.length, `archived ${N.account}`, `archived ${N.accounts}`)
-		: summaryOf([plural(shown.length, N.account, N.accounts), ...shownCharts.map((ch) => [`${ch.name} `, chartTotal.get(ch.id)!])]);
+		: shownCharts.length === 1
+			? summaryOf([plural(shown.length, N.account, N.accounts), [`${L.total} `, chartTotal.get(shownCharts[0].id)!]])
+			: plural(shown.length, N.account, N.accounts);
 	return {
 		type: "page",
 		search: { placeholder: `Search ${N.accounts}` },
@@ -872,8 +880,8 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 				id: "accounts",
 				columns: [
 					{ key: "name", title: L.account, grow: true, minWidth: 160 },
-					{ key: "cleared", title: L.cleared, align: "right", width: 130, optional: true },
-					{ key: "balance", title: L.balance, align: "right", width: 130 },
+					{ key: "cleared", title: L.cleared, align: "right", width: 124, optional: true, priority: 5 },
+					{ key: "balance", title: L.balance, align: "right", width: 124, priority: 1 },
 				],
 				actions: ui.rowActions("accounts"),
 				rows: shown.map((a) => accountRow(n, a, ctx, balances, archived ? undefined : chartTotal.get(a.chart))),
@@ -913,8 +921,7 @@ function counterpartyRow(n: Names, p: Counterparty, ctx: Context, entries: Entry
 	return ui.row("counterparties", {
 		id: String(p.id),
 		cells: {
-			name: { text: p.name, icon: subject ? "user" : "store" },
-			ledger: p.ledger !== null ? (n.labels.get(p.ledger) ?? null) : null,
+			name: { text: p.name, icon: subject ? "user" : "store", sub: p.ledger !== null ? (n.labels.get(p.ledger) ?? L.noDefault) : L.noDefault },
 			subject: subject || null,
 			count: entries.length,
 			last: entries[0] ? day(entries[0].date) : null,
@@ -941,6 +948,7 @@ function counterpartyDialog(d: CounterpartyDraft) {
 
 export function counterpartiesPage(n: Names, view: View, ctx: Context, draft: Draft | undefined): Node {
 	const byCounterparty = new Map<number, Entry[]>();
+	const linked = [...n.counterparties.values()].some((p) => p.subject !== null);
 	for (const e of n.m.entries()) if (e.counterparty !== null) byCounterparty.set(e.counterparty, [...(byCounterparty.get(e.counterparty) ?? []), e]);
 	const shown = [...n.counterparties.values()].filter((p) => words(view.search).every((w) => `${p.name}\n${p.ledger !== null ? n.labels.get(p.ledger) : ""}\n${p.subject !== null ? n.w.name(p.subject, p.subjectName) : ""}\n${p.notes}`.toLowerCase().includes(w)));
 	return {
@@ -954,10 +962,9 @@ export function counterpartiesPage(n: Names, view: View, ctx: Context, draft: Dr
 				id: "counterparties",
 				columns: [
 					{ key: "name", title: L.counterparty, grow: true, minWidth: 160 },
-					{ key: "ledger", title: L.defaultLedger, width: 180, optional: true, priority: 8 },
-					{ key: "subject", title: L.worldThing, width: 150, optional: true, priority: 9 },
-					{ key: "count", title: N.Entries, align: "right", width: 120, optional: true, priority: 7 },
-					{ key: "last", title: L.lastUsed, width: 116, optional: true },
+					...(linked ? [{ key: "subject", title: L.worldThing, width: 160, optional: true, priority: 9 }] : []),
+					{ key: "count", title: N.Entries, align: "right", width: 128, optional: true, priority: 7 },
+					{ key: "last", title: L.lastUsed, width: 116, priority: 5 },
 				],
 				actions: ui.rowActions("counterparties"),
 				rows: shown.map((p) => counterpartyRow(n, p, ctx, byCounterparty.get(p.id) ?? [])),
@@ -1011,12 +1018,13 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 		cells: {
 			title: {
 				text: m.obligationTitle(o),
-				sub: [DIRECTION_LABELS[direction], ...(n.charts.size > 1 ? [chartName(n, o.chart)] : []), ...(o.context !== null ? [n.w.name(o.context, o.contextName)] : [])].join(" · "),
+				// Which way and how soon first: on a phone the Due column gives way, and this line stays.
+				sub: [DIRECTION_LABELS[direction], ...(owed ? [dueWords(o.due, m.today())] : []), ...(o.context !== null ? [n.w.name(o.context, o.contextName)] : []), ...(n.charts.size > 1 ? [chartName(n, o.chart)] : [])].join(" · "),
 				icon: direction === "receivable" ? "arrow-down-left" : "arrow-up-right",
 				...(o.void && { tone: "muted" as const }),
 				...(o.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }),
 			},
-			due: { text: day(o.due), ...(owed && { sub: dueWords(o.due, m.today()) }), ...(status === "overdue" && { tone: "danger" as const }) },
+			due: { text: day(o.due), ...(status === "overdue" && { tone: "danger" as const }) },
 			amount: amount(o.amount, code),
 			outstanding: { text: amount(outstanding, code), ...(outstanding === 0 ? { tone: "muted" as const } : status === "overdue" && { tone: "danger" as const }) },
 			status: { text: STATUS_LABELS[status], ...(STATUS_TONES[status] && { tone: STATUS_TONES[status] }) },
@@ -1196,7 +1204,6 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 		for (const o of shown) if (pick(o)) add(totals, n.cur(o.chart), m.outstanding(o));
 		return totals;
 	};
-	const overdue = owedBy((o) => status.get(o.id) === "overdue");
 	const receivable = owedBy((o) => m.direction(o) === "receivable" && OWED.includes(status.get(o.id)!));
 	const payable = owedBy((o) => m.direction(o) === "payable" && OWED.includes(status.get(o.id)!));
 	const filtered = !!view.search.trim() || statuses.length > 0 || directions.length > 0 || charts.length > 0;
@@ -1221,8 +1228,7 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 			ui.filter(OBLIGATIONS, "chart", { options: count((o) => String(o.chart)) }),
 		],
 		summary: summaryOf([
-			plural(shown.length, N.obligation, N.obligations),
-			...(overdue.size ? [[`${STATUS_LABELS.overdue} `, perCurrency(overdue, false, n.codes)]] : []),
+			...(!receivable.size && !payable.size ? [plural(shown.length, N.obligation, N.obligations)] : []),
 			...(receivable.size ? [[`${DIRECTION_LABELS.receivable} `, perCurrency(receivable, false, n.codes)]] : []),
 			...(payable.size ? [[`${DIRECTION_LABELS.payable} `, perCurrency(payable, false, n.codes)]] : []),
 			...(expectedIn.size ? [[`${L.expectedIn} `, perCurrency(expectedIn, true, n.codes)]] : []),
@@ -1233,10 +1239,10 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 				type: "table",
 				id: "obligations",
 				columns: [
-					{ key: "title", title: L.obligation, grow: true, minWidth: 180 },
-					{ key: "due", title: L.due, width: 130 },
-					{ key: "amount", title: L.original, align: "right", width: 120, optional: true, priority: 9 },
-					{ key: "outstanding", title: L.outstanding, align: "right", width: 124 },
+					{ key: "title", title: L.obligation, grow: true, minWidth: 150 },
+					{ key: "due", title: L.due, width: 128, priority: 5 },
+					{ key: "amount", title: L.original, align: "right", width: 116, optional: true, priority: 9 },
+					{ key: "outstanding", title: L.outstanding, align: "right", width: 116, priority: 1 },
 					{ key: "status", title: L.status, width: 116, optional: true, priority: 8 },
 				],
 				actions: ui.rowActions("obligations"),
@@ -1257,9 +1263,9 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 									type: "table",
 									id: "expected",
 									columns: [
-										{ key: "title", title: N.Expected, grow: true, minWidth: 200 },
-										{ key: "due", title: L.due, width: 130 },
-										{ key: "amount", title: L.amount, align: "right", width: 124 },
+										{ key: "title", title: N.Expected, grow: true, minWidth: 150 },
+										{ key: "due", title: L.due, width: 128, priority: 5 },
+										{ key: "amount", title: L.amount, align: "right", width: 116, priority: 1 },
 									],
 									rows: upcoming.map((e) => expectedRow(n, e)),
 								},
@@ -1397,7 +1403,7 @@ export function settingsPage(n: Names, draft: Draft | undefined): Node {
 						columns: [
 							{ key: "name", title: L.chart, grow: true, minWidth: 140 },
 							{ key: "entity", title: L.entity, width: 170, optional: true, priority: 8 },
-							{ key: "currency", title: L.currency, width: 150, optional: true, priority: 6 },
+							{ key: "currency", title: L.currency, width: 110, optional: true, priority: 6 },
 							{ key: "count", title: N.Accounts, align: "right", width: 140, optional: true, priority: 9 },
 						],
 						actions: ui.rowActions("charts"),

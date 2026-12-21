@@ -272,6 +272,14 @@ test("New transaction: a subject and a context from World attribute it; picking 
 	expect(fields(dialogForm())).toMatchObject({ context: "4", subject: "" });
 });
 
+test("without World, a journal entry's dialog and drawer leave out what World would name", async () => {
+	await start(books, { world: false });
+	await event(T, "new-transaction", {});
+	expect(dialogForm().fields.map((f: any) => f.id)).toEqual(["counterparty", "amount", "flow", "category", "date", "account", "cleared", "notes"]);
+	await event(T, "dialog-close", {});
+	expect(table().rows[0].pane[0].fields.map((f: any) => f.id)).toEqual(["counterparty", "amount", "flow", "category", "date", "account", "cleared", "notes"]);
+});
+
 test("a World before subjects 1.4 isn't asked for arrangements, and a context suggests nothing", async () => {
 	await start(books, { api: "1.3.0" });
 	expect(host!.serviceCalls.map((c) => c.method)).toEqual(["list"]);
@@ -554,9 +562,8 @@ test("obligations: New adds an invoice; settling from a transaction or the oblig
 	const inv = () => row(O, "Bluefin Design Co · INV-1042");
 	expect(plain(inv())).toMatchObject({ due: "Dec 24, 2026", outstanding: "$4,500.00", status: "Open" });
 	// Which way it goes and its chart are under its title; the due day says how soon.
-	expect(inv().cells.title.sub).toBe("Receivable · Northwind Studio Ltd");
-	expect(inv().cells.due.sub).toBe("In 5 days");
-	expect(inv().group[0]).toMatchObject({ id: "soon", label: "Due within a week", summary: { label: "Outstanding", value: "$4,500.00" } });
+	expect(inv().cells.title.sub).toBe("Receivable · In 5 days · Northwind Studio Ltd");
+	expect(inv().group[0]).toMatchObject({ id: "soon", label: "Next 7 days", summary: { label: "Outstanding", value: "$4,500.00" } });
 	expect(made.navigations).toEqual([{ screen: OBLIGATIONS, select: inv().id }]);
 	// A first payment, settled from the transaction's drawer.
 	await event(T, "new-transaction", {});
@@ -610,8 +617,7 @@ test("obligations: a payment the wrong way is refused; overdue shows; Void rever
 	await event(O, "save-obligation", { dialog: "obligation-new" });
 	const bill = () => row(O, "Northside Garage");
 	expect(plain(bill())).toMatchObject({ status: "Overdue" });
-	expect(bill().cells.title.sub).toBe("Payable");
-	expect(bill().cells.due.sub).toBe("9 days overdue");
+	expect(bill().cells.title.sub).toBe("Payable · 9 days overdue");
 	expect(bill().group[0]).toMatchObject({ id: "overdue", label: "Overdue" });
 	const salary = table(T).rows.find((r: any) => text(r.cells.counterparty) === "Acme Robotics Ltd");
 	await event(T, "settle-transaction", { rowId: salary.id });
@@ -636,11 +642,15 @@ test("obligations: a payment the wrong way is refused; overdue shows; Void rever
 test("accounts group by chart with their balances and each chart's total; New account adds one with its opening entry", async () => {
 	await start(company);
 	expect(titles(A)).toEqual(["Everyday checking", "Visa card", "Studio current account"]);
-	expect(table(A).rows.map((r: any) => r.group[0].label)).toEqual(["Personal · USD", "Personal · USD", "Northwind Studio Ltd · USD"]);
+	// One currency in every chart: the groups don't repeat it; each chart's total is in its header.
+	expect(table(A).rows.map((r: any) => r.group[0].label)).toEqual(["Personal", "Personal", "Northwind Studio Ltd"]);
 	expect(table(A).rows[0].group[0].summary).toEqual({ label: "Total", value: "$3,741.81", column: "balance" });
 	expect(plain(row(A, "Everyday checking"))).toMatchObject({ balance: "$3,987.01", cleared: "$4,000.00" });
 	expect(sub(row(A, "Everyday checking").cells.name)).toBe("Checking");
-	expect(tree(A).summary).toBe("3 financial accounts · Personal $3,741.81 · Northwind Studio Ltd $10,000.00");
+	expect(tree(A).summary).toBe("3 financial accounts");
+	await host!.setView(A, PERSON, { filters: { chart: [ids().personal] } });
+	expect(tree(A).summary).toBe("2 financial accounts · Total $3,741.81");
+	await host!.setView(A, PERSON, { filters: { chart: [] } });
 	await event(A, "new-account", {});
 	await draft(A, "account-draft", "name", "Rainy-day savings");
 	await draft(A, "account-draft", "kind", "savings");
@@ -697,14 +707,19 @@ test("Archive keeps an account out of the way; it reverts; New transaction refus
 test("counterparties list with their default category and use; New, the drawer and Delete", async () => {
 	await start(books);
 	expect(titles(C)).toEqual(["Acme Robotics Ltd", "Greenleaf Market"]);
-	expect(plain(row(C, "Greenleaf Market"))).toMatchObject({ ledger: "Food: Groceries", count: 2, last: "Dec 10, 2026" });
+	expect(plain(row(C, "Greenleaf Market"))).toMatchObject({ count: 2, last: "Dec 10, 2026" });
+	expect(sub(row(C, "Greenleaf Market").cells.name)).toBe("Food: Groceries");
+	// No one is linked to World yet: no column for it.
+	expect(table(C).columns.map((c: any) => c.key)).toEqual(["name", "count", "last"]);
 	await event(C, "new-counterparty", {});
 	await draft(C, "counterparty-draft", "name", "Brightwater Utilities");
 	await draft(C, "counterparty-draft", "ledger", "Home: Utilities");
 	await draft(C, "counterparty-draft", "subject", "Northwind Studio");
 	expect((await event(C, "save-counterparty", { dialog: "counterparty-new" })).error).toBeUndefined();
 	const b = row(C, "Brightwater Utilities");
-	expect(plain(b)).toMatchObject({ ledger: "Home: Utilities", subject: "Northwind Studio" });
+	expect(plain(b)).toMatchObject({ subject: "Northwind Studio" });
+	expect(sub(b.cells.name)).toBe("Home: Utilities");
+	expect(table(C).columns.map((c: any) => c.key)).toEqual(["name", "subject", "count", "last"]);
 	await event(C, "field", { form: "counterparty", field: "name", value: "Brightwater Energy", rowId: b.id });
 	expect(titles(C)).toContain("Brightwater Energy");
 	// Deleting one used by transactions leaves them without a counterparty.
@@ -754,7 +769,7 @@ test("the person's region writes every amount and date on every screen; the curr
 	expect(plain(milk())).toMatchObject({ amount: "-12,99\u00a0US$", date: "10 Dec 2026" });
 	expect(milk().group[0]).toMatchObject({ label: "December 2026", summary: { value: "-58,19\u00a0US$" } });
 	expect(plain(row(A, "Everyday checking"))).toMatchObject({ balance: "3.987,01\u00a0US$" });
-	expect(tree(A).summary).toBe("3 financial accounts · Personal 3.741,81\u00a0US$ · Northwind Studio Ltd 10.000,00\u00a0US$");
+	expect(row(A, "Everyday checking").group[0].summary).toMatchObject({ value: "3.741,81\u00a0US$" });
 	// Typed amounts are read with "," as the decimal mark and "." grouping.
 	const id = milk().id;
 	await event(T, "field", { form: "transaction", field: "amount", value: "1.234,5", rowId: id });
@@ -776,7 +791,7 @@ test("a chart in another currency: its amounts carry its symbol; money doesn't m
 	const { checking, studio } = ids();
 	expect(table(A).rows.map((r: any) => r.group[0].label)).toEqual(["Personal · USD", "Personal · USD", "Northwind Studio Ltd · EUR"]);
 	expect(plain(row(A, "Studio current account")).balance).toBe("€10,000.00");
-	expect(tree(A).summary).toBe("3 financial accounts · Personal $3,741.81 · Northwind Studio Ltd €10,000.00");
+	expect(table(A).rows.map((r: any) => r.group[0].summary.value)).toEqual(["$3,741.81", "$3,741.81", "€10,000.00"]);
 	// A transfer between them says so before Save, and Save refuses it.
 	await event(T, "new-transfer", {});
 	await draft(T, "transfer-draft", "from", studio);
@@ -932,11 +947,8 @@ test("World's schedules: expected flows on Obligations, obligations once due, a 
 		{ title: "Jordan Lee · Rent, Nov 2026", due: "Nov 1, 2026", amount: "$2,000.00", outstanding: "$2,000.00", status: "Overdue" },
 		{ title: "Jordan Lee · Rent, Dec 2026", due: "Dec 1, 2026", amount: "$2,000.00", outstanding: "$2,000.00", status: "Overdue" },
 	]);
-	expect(table(O, "obligations").rows.map((r: any) => [sub(r.cells.title), sub(r.cells.due)])).toEqual([
-		["Receivable · Harbor View lease", "48 days overdue"],
-		["Receivable · Harbor View lease", "18 days overdue"],
-	]);
-	expect(tree(O).summary).toBe("2 monetary obligations · Overdue $4,000.00 · Receivable $4,000.00 · Expected in +$6,000.00");
+	expect(table(O, "obligations").rows.map((r: any) => sub(r.cells.title))).toEqual(["Receivable · 48 days overdue · Harbor View lease", "Receivable · 18 days overdue · Harbor View lease"]);
+	expect(tree(O).summary).toBe("Receivable $4,000.00 · Expected in +$6,000.00");
 	expect(upcoming().rows.map(plain)).toEqual([
 		{ title: "Rent, Jan 2027: $2,000.00 from Jordan Lee & Priya Shah", due: "Jan 1, 2027", amount: "+$2,000.00" },
 		{ title: "Rent, Feb 2027: $2,000.00 from Jordan Lee & Priya Shah", due: "Feb 1, 2027", amount: "+$2,000.00" },

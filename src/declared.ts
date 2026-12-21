@@ -43,10 +43,11 @@ const TRANSFER_AMOUNT = `How much moved from From to To, ${MONEY}; always positi
 const SUBJECT = `The World thing it was for (the car, the house, a person), by World's id or label (Vocabulary "world-things"), or "" for none. Naming one classifies it.`;
 const CONTEXT = `The World arrangement or event it was part of (a lease, an insurance, a trip), by World's id or label (Vocabulary "world-contexts"), or "" for none. Picking one may suggest its ${N.Subject.toLowerCase()}.`;
 const PORTIONS_FACT = `The ${N.posting}'s attribution has several ${N.portions}: they're changed in the drawer's ${N.Attribution}.`;
-const CLASSIFIED = `On once someone has said what it was for; off is unclassified. On with neither a ${N.Subject.toLowerCase()} nor a ${N.Context.toLowerCase()}: about nothing in particular.`;
+const WORLD_FACT = `World is connected, or its attribution names something in World: its ${N.Subject}, ${N.Context} and Classified fields show.`;
+const CLASSIFIED =  `On once someone has said what it was for; off is unclassified. On with neither a ${N.Subject.toLowerCase()} nor a ${N.Context.toLowerCase()}: about nothing in particular.`;
 
 /** A transaction's facts, which its row's actions, fields and drawer depend on. A true-or-false fact left out is false. */
-export const transactionFacts = (f: { cleared: boolean; transfer: boolean; split: boolean; cross: boolean; portions: boolean; category: boolean; suggested: boolean }): Facts =>
+export const transactionFacts = (f: { cleared: boolean; transfer: boolean; split: boolean; cross: boolean; portions: boolean; category: boolean; suggested: boolean; world: boolean }): Facts =>
 	Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 export const accountFacts = (a: { archived: boolean }, used: boolean): Facts => ({ ...(a.archived && { archived: true }), ...(used && { used: true }) });
 export const obligationFacts = (o: { void: boolean; estimate?: boolean; occurrence: string | null }, settled: boolean, paid: boolean): Facts => ({ ...(o.void && { void: true }), ...(settled && { settled: true }), ...(paid && { paid: true }), ...(o.estimate && { estimate: true }), ...(o.occurrence !== null && { scheduled: true }) });
@@ -134,6 +135,7 @@ export const ui = declarePlugin({
 						portions: { describe: `Its one income or expense ${N.posting}'s attribution has several ${N.portions}: the drawer lists them.` },
 						category: { describe: `It has income or expense ${N.postings} to attribute.` },
 						suggested: { describe: `It looks like it pays an open ${N.obligation} (same ${N.counterparty}, about the amount outstanding, near the due day): its drawer's Settles names it, and Settle it confirms.` },
+						world: { describe: WORLD_FACT },
 					},
 					forms: ["transaction", "transfer"],
 					lists: {
@@ -289,7 +291,7 @@ export const ui = declarePlugin({
 		"move-down": { effect: "write", label: L.moveDown, on: "rows:ledgers", when: { last: false, fixed: false }, icon: "arrow-down" },
 	},
 	dialogs: {
-		"transaction-new": { title: L.newTransactionTitle, forms: ["transaction-draft"], submit: ["save-transaction"] },
+		"transaction-new": { title: L.newTransactionTitle, forms: ["transaction-draft"], submit: ["save-transaction"], facts: { world: { describe: WORLD_FACT } } },
 		"transfer-new": { title: L.newTransferTitle, forms: ["transfer-draft"], submit: ["save-transfer"] },
 		"split-new": { title: L.addSplitTitle, forms: ["split-draft"], submit: ["save-split"], facts: { portions: { describe: PORTIONS_FACT } } },
 		"split-edit": { title: L.editSplitTitle, forms: ["split-draft"], submit: ["save-split-edit"], facts: { portions: { describe: PORTIONS_FACT } } },
@@ -316,12 +318,12 @@ export const ui = declarePlugin({
 				counterparty: { label: L.counterparty, type: "combobox", options: { vocabulary: "counterparty-names" }, freeform: true, describe: COUNTERPARTY },
 				amount: { label: L.amount, type: "money", describe: `${AMOUNT} With several ${N.postings}, a new amount puts the difference on a ${N.posting} to Uncategorized income or expenses.` },
 				flow: { label: L.flow, type: "select", options: FLOW_OPTIONS, describe: `"out": money out of this ${N.account}; "in": money into it. Changing it turns the amount around.` },
-				date: { label: L.date, type: "datetime", time: false, describe: DATE },
 				category: { label: L.category, type: "combobox", options: { vocabulary: "categories" }, describe: CATEGORY, when: { split: false } },
-				subject: { label: L.subject, type: "combobox", options: { vocabulary: "world-things" }, describe: SUBJECT, when: { split: false, portions: false } },
-				context: { label: L.context, type: "combobox", options: { vocabulary: "world-contexts" }, describe: CONTEXT, when: { split: false, portions: false } },
-				classified: { label: L.classified, type: "switch", describe: CLASSIFIED, when: { split: false, portions: false } },
+				date: { label: L.date, type: "datetime", time: false, describe: DATE },
 				account: { label: L.account, type: "select", options: { vocabulary: "accounts" }, describe: `The ${N.account} it is seen from, by name (Vocabulary "accounts"): another of the same ${N.chart}.` },
+				subject: { label: L.subject, type: "combobox", options: { vocabulary: "world-things" }, describe: SUBJECT, when: { split: false, portions: false, world: true } },
+				context: { label: L.context, type: "combobox", options: { vocabulary: "world-contexts" }, describe: CONTEXT, when: { split: false, portions: false, world: true } },
+				classified: { label: L.classified, type: "switch", describe: CLASSIFIED, when: { split: false, portions: false, world: true } },
 				cleared: { label: L.cleared, type: "switch", describe: CLEARED },
 				notes: { label: L.notes, type: "textarea" },
 			},
@@ -350,13 +352,13 @@ export const ui = declarePlugin({
 				category: { label: L.category, type: "combobox", options: { vocabulary: "categories" }, describe: CATEGORY },
 				date: { label: L.date, type: "datetime", time: false, describe: `${DATE} Today unless set.` },
 				account: { label: L.account, type: "select", options: { vocabulary: "accounts" }, required: true, describe: `The ${N.account} it is on, by name (Vocabulary "accounts"); the one last used unless set.` },
-				subject: { label: L.subject, type: "combobox", options: { vocabulary: "world-things" }, describe: SUBJECT },
-				context: { label: L.context, type: "combobox", options: { vocabulary: "world-contexts" }, describe: CONTEXT },
+				subject: { label: L.subject, type: "combobox", options: { vocabulary: "world-things" }, describe: SUBJECT, when: { world: true } },
+				context: { label: L.context, type: "combobox", options: { vocabulary: "world-contexts" }, describe: CONTEXT, when: { world: true } },
 				cleared: { label: L.cleared, type: "switch", describe: CLEARED },
 				notes: { label: L.notes, type: "textarea" },
-			},
-		},
-		"transfer-draft": {
+				},
+				},
+				"transfer-draft": {
 			effect: "view",
 			fields: {
 				from: { label: L.from, type: "select", options: { vocabulary: "accounts" }, required: true, describe: `The ${N.account} the money leaves.` },
