@@ -1,7 +1,8 @@
 // Runs the built archive the way Toolbelt does: extracted into a temporary folder with no source
 // checkout or node_modules and a fresh data directory. Accounts renders empty; New account and
 // Save add one, which the next render shows; New transaction and Save add a transaction on it,
-// which Transactions shows; money.sqlite keeps both; then a clean prepare and shutdown.
+// which Transactions shows; money.sqlite keeps the account, its opening entry and the
+// transaction's balanced journal entry; then a clean prepare and shutdown.
 import { $ } from "bun";
 import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -71,10 +72,10 @@ try {
 				event(T, "new-transaction", "new-transaction", {});
 			}
 			if (msg.type === "result" && msg.id === "new-transaction") {
-				step = "payee";
-				event(T, "payee", "field", { form: "transaction-draft", field: "payee", value: "Greenleaf Market" });
+				step = "counterparty";
+				event(T, "counterparty", "field", { form: "transaction-draft", field: "counterparty", value: "Greenleaf Market" });
 			}
-			if (msg.type === "result" && msg.id === "payee") {
+			if (msg.type === "result" && msg.id === "counterparty") {
 				step = "amount";
 				event(T, "amount", "field", { form: "transaction-draft", field: "amount", value: "45.20" });
 			}
@@ -84,7 +85,7 @@ try {
 			}
 			if (msg.type === "render" && msg.surface === T && step === "save-transaction" && table(msg).rows.length === 1) {
 				const cells = table(msg).rows[0].cells;
-				if (cells.payee.text !== "Greenleaf Market" || !/^−\D*45\.20$/.test(cells.amount.text)) throw Error(`Expected the new transaction on the screen, got ${JSON.stringify(cells)}`);
+				if (cells.counterparty.text !== "Greenleaf Market" || !/^−\D*45\.20$/.test(cells.amount.text)) throw Error(`Expected the new transaction on the screen, got ${JSON.stringify(cells)}`);
 				step = "prepare";
 				send({ type: "prepare", requestId: "verify", reason: "upgrade" });
 			}
@@ -98,15 +99,22 @@ try {
 	}
 	if ((await proc.exited) !== 0 || step !== "done") throw Error(`Package contract failed at ${step}`);
 	const db = new Database(join(data, "money.sqlite"), { readonly: true });
-	const states = (type: string) => db.query<{ state: string }, [string]>("select v.state from record r join revision v on v.record = r.id where r.type = ?").all(type).map((r) => JSON.parse(r.state));
+	const states = (type: string) =>
+		db
+			.query<{ state: string }, [string]>("select v.state from record r join revision v on v.record = r.id where r.type = ? and v.rev = (select max(rev) from revision where record = r.id) order by r.id")
+			.all(type)
+			.map((r) => JSON.parse(r.state));
 	const accounts = states("account");
-	const transactions = states("transaction");
-	const payees = states("payee");
+	const entries = states("entry");
+	const counterparties = states("counterparty");
 	const schema = db.query<{ value: string }, []>("select value from meta where key = 'schema'").get()?.value;
 	db.close();
 	if (schema !== String(m.data!.schema)) throw Error(`Expected data schema ${m.data!.schema}, got ${schema}`);
-	if (accounts.length !== 1 || accounts[0].opening !== 125000) throw Error(`Expected money.sqlite to keep the account, got ${JSON.stringify(accounts)}`);
-	if (transactions.length !== 1 || transactions[0].amount !== -4520 || payees[0]?.name !== "Greenleaf Market") throw Error(`Expected money.sqlite to keep the transaction and its payee, got ${JSON.stringify({ transactions, payees })}`);
+	const amounts = (e: { postings: { amount: number }[] } | undefined) => JSON.stringify(e?.postings.map((p) => p.amount));
+	const opening = entries.find((e) => e.opening !== null);
+	const transaction = entries.find((e) => e.opening === null);
+	if (accounts.length !== 1 || amounts(opening) !== "[125000,-125000]") throw Error(`Expected money.sqlite to keep the account and its opening entry, got ${JSON.stringify({ accounts, entries })}`);
+	if (entries.length !== 2 || amounts(transaction) !== "[-4520,4520]" || counterparties[0]?.name !== "Greenleaf Market") throw Error(`Expected money.sqlite to keep the transaction's entry and its counterparty, got ${JSON.stringify({ entries, counterparties })}`);
 	console.log("Clean package: screens, adding an account and a transaction, their records in money.sqlite, prepare and shutdown pass.");
 } finally {
 	rmSync(root, { recursive: true, force: true });

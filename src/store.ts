@@ -7,6 +7,9 @@
 // became true in the world (a local date, `YYYY-MM-DD`), or null when that is when it was
 // recorded. A record's state now is its newest revision. Ids come from one AUTOINCREMENT
 // sequence, so a deleted record's id is never given to another, of any type.
+//
+// `seen` is not a fact: it keeps the names World last gave the things, arrangements and happenings
+// Money links to, so the screens read without World. It changes in place.
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -48,6 +51,7 @@ export class Store {
 			this.db.run(
 				"create table if not exists revision(record integer not null references record(id) on delete cascade, rev integer not null, state text not null, valid_from text, recorded_at integer not null, primary key (record, rev))",
 			);
+			this.db.run("create table if not exists seen(id text primary key, name text not null, type text not null, at integer not null)");
 			this.db.run("insert or ignore into meta(key, value) values ('schema', ?)", [String(SCHEMA)]);
 		})();
 		const schema = Number(this.meta("schema"));
@@ -64,6 +68,30 @@ export class Store {
 
 	setMeta(key: string, value: string) {
 		this.db.run("insert into meta(key, value) values (?, ?) on conflict(key) do update set value = excluded.value", [key, value]);
+	}
+
+	/** The name World last gave a subject (by World's id), and its type. */
+	seen(id: string): { name: string; type: string } | undefined {
+		return this.db.query<{ name: string; type: string }, [string]>("select name, type from seen where id = ?").get(id) ?? undefined;
+	}
+
+	/** Every subject's name last seen, by World's id. */
+	allSeen(): Map<string, { name: string; type: string }> {
+		return new Map(this.db.query<{ id: string; name: string; type: string }, []>("select id, name, type from seen").all().map((r) => [r.id, { name: r.name, type: r.type }]));
+	}
+
+	/** Remembers the names World gives subjects; returns whether any changed. */
+	remember(subjects: { id: string; name: string; type: string }[], now: number): boolean {
+		let changed = false;
+		this.db.transaction(() => {
+			for (const s of subjects) {
+				const before = this.seen(s.id);
+				if (before?.name === s.name && before.type === s.type) continue;
+				this.db.run("insert into seen(id, name, type, at) values (?, ?, ?, ?) on conflict(id) do update set name = excluded.name, type = excluded.type, at = excluded.at", [s.id, s.name, s.type, now]);
+				changed = true;
+			}
+		})();
+		return changed;
 	}
 
 	private readonly current = "select r.id, r.created, v.state, v.recorded_at from record r join revision v on v.record = r.id and v.rev = (select max(rev) from revision where record = r.id)";

@@ -79,3 +79,12 @@ test("a transaction inside a transaction is undone with it when it fails", () =>
 	expect(store.all("payee")).toEqual([]);
 	expect(store.all("account")).toEqual([]);
 });
+
+test("World's names last seen are kept apart from the facts and change in place", () => {
+	expect(store.remember([{ id: "2", name: "Honda Civic", type: "thing" }], 1)).toBe(true);
+	expect(store.remember([{ id: "2", name: "Honda Civic", type: "thing" }], 2)).toBe(false);
+	expect(store.remember([{ id: "2", name: "Honda Civic 2019", type: "thing" }], 3)).toBe(true);
+	expect(store.seen("2")).toEqual({ name: "Honda Civic 2019", type: "thing" });
+	expect([...store.allSeen()]).toEqual([["2", { name: "Honda Civic 2019", type: "thing" }]]);
+	expect(store.db.query("select count(*) as n from record").get()).toEqual({ n: 0 });
+});

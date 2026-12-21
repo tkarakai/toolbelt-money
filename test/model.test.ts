@@ -1,10 +1,12 @@
-// Money's rules over a real store: currency and amounts, accounts and balances, categories and
-// their groups, payees, transactions, transfers as linked pairs, and receipts.
+// Money's rules over a real store: currency and amounts; charts and their ledger accounts;
+// financial accounts with opening entries and balances; journal entries that balance in every
+// chart, seen on the register as transactions with splits and transfers (across charts too);
+// attribution; counterparties; documents; obligations with settlements and adjustments.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkPath, currencyOf, defaultCurrency, money, amountText, Money, parseAmount, DEFAULT_CATEGORIES } from "../src/model";
+import { amountText, checkPath, currencyOf, DEFAULT_CATEGORIES, defaultCurrency, money, Money, parseAmount, rescale, unclassified, type Entry } from "../src/model";
 import { Invalid, Store } from "../src/store";
 
 let dir: string;
@@ -22,8 +24,11 @@ afterEach(() => {
 
 const USD = currencyOf("USD")!;
 const cents = (v: unknown) => parseAmount(v, 2);
-const checking = () => m.addAccount({ name: "Everyday checking", openingDate: "2026-11-01", opening: 100_000 });
+const personal = () => m.charts()[0].id;
+const checking = () => m.addAccount({ name: "Everyday checking", opened: "2026-11-01", opening: 100_000 });
 const category = (label: string) => m.categoryNamed(label)!.id;
+/** An entry's postings as [ledger name, amount]. */
+const lines = (e: Entry | undefined) => m.entry(e!.id)!.postings.map((p) => [m.ledger(p.ledger)!.name, p.amount]);
 
 // ── currency and amounts ──
 
@@ -81,197 +86,412 @@ test("the currency starts as the locale's region's, once; any ISO code can be se
 	expect(m.store.meta("currency")).toBe("CAD");
 });
 
-// ── accounts ──
 
-test("an account has a unique name, a type, and an opening balance on a day that isn't in the future", () => {
-	const a = checking();
-	expect(a).toMatchObject({ name: "Everyday checking", type: "checking", opening: 100_000, openingDate: "2026-11-01", archived: false });
-	expect(() => m.addAccount({ name: " everyday  CHECKING " })).toThrow("There's an account named Everyday checking already.");
-	expect(() => m.addAccount({ name: "Card", type: "bitcoin" as never })).toThrow("An account is checking, savings, credit card, cash, loan or other.");
-	expect(() => m.addAccount({ name: "Card", openingDate: "2026-12-20" })).toThrow("can't be after today");
-	expect(() => m.addAccount({ name: "Card", openingDate: "2026-02-30" })).toThrow("isn't a date");
-	expect(m.addAccount({ name: "Wallet" }).openingDate).toBe("2026-12-19");
-	expect(m.store.revisions(a.id)[0].validFrom).toBe("2026-11-01");
+// ── charts and ledger accounts ──
+
+test("a new Money has the person's chart with its system accounts and default categories, once", () => {
+	const charts = m.charts();
+	expect(charts.map((c) => [c.name, c.entity, c.entityName])).toEqual([["Personal", null, "Me"]]);
+	m.seed();
+	expect(m.charts()).toHaveLength(1);
+	const all = m.ledgers();
+	expect(all.filter((l) => l.system).map((l) => [l.name, l.type])).toEqual([
+		["Uncategorized income", "income"],
+		["Uncategorized expenses", "expense"],
+		["Opening balances", "equity"],
+		["Between charts", "equity"],
+	]);
+	const cats = m.categories();
+	expect(cats.length).toBe(DEFAULT_CATEGORIES.reduce((n, c) => n + 1 + (c.children?.length ?? 0), 0));
+	expect(cats.slice(0, 5).map((c) => c.name)).toEqual(["Salary", "Interest", "Gifts received", "Other income", "Home"]);
+	expect([...m.ledgerLabels(cats).values()].slice(4, 6)).toEqual(["Home", "Home: Rent or mortgage"]);
 });
 
-test("balances: the opening balance and every transaction; cleared counts the cleared ones; the total leaves archived accounts out", () => {
+test("charts: one per reporting entity, each with its own ledger accounts; labels name the chart once there are several", () => {
+	const acme = m.addChart({ name: "Acme Ltd", entity: "42", entityName: "Acme Ltd" });
+	expect(m.charts().map((c) => c.name)).toEqual(["Personal", "Acme Ltd"]);
+	expect(() => m.addChart({ name: "acme ltd" })).toThrow("There's a chart named Acme Ltd already.");
+	expect(() => m.addChart({ name: "Other", entity: "42" })).toThrow("one chart per reporting entity");
+	expect(() => m.addChart({ name: "Bad", entity: "not-an-id" })).toThrow("isn't one of World's");
+	expect(m.categories(acme.id).map((l) => l.name)).toContain("Salaries");
+	const labels = m.ledgerLabels();
+	expect(labels.get(category("Groceries"))).toBe("Food: Groceries · Personal");
+	// A label with or without its chart, or a name the chart has once.
+	expect(m.categoryNamed("Food: Groceries")!.id).toBe(category("Food: Groceries · Personal"));
+	expect(m.categoryNamed("Taxes")).toBeUndefined();
+	expect(m.categoryNamed("Taxes", acme.id)!.chart).toBe(acme.id);
+	expect(m.moveChart(acme.id, true)).toEqual({ from: 2, to: 1 });
+	expect(m.charts()[0].name).toBe("Acme Ltd");
+	// An unused chart can be deleted; the last one can't.
+	expect(m.deleteChart(acme.id)!.name).toBe("Acme Ltd");
+	expect(m.ledgers().every((l) => l.chart === personal())).toBe(true);
+	expect(() => m.deleteChart(personal())).toThrow("only chart");
+	const used = m.addChart({ name: "Used Ltd" });
+	m.addAccount({ name: "Used checking", chart: used.id });
+	expect(() => m.deleteChart(used.id)).toThrow("It has 1 account: delete them first.");
+});
+
+test("categories: groups one level deep and of one type, unique among siblings; system and account ledgers can only be renamed", () => {
+	const home = category("Home");
+	const pets = m.addLedger({ chart: personal(), name: "Pets", parent: home });
+	expect(pets.type).toBe("expense");
+	expect(() => m.addLedger({ chart: personal(), name: "Vet", parent: pets.id })).toThrow("groups are one level deep");
+	expect(() => m.addLedger({ chart: personal(), name: "utilities", parent: home })).toThrow("There's a category named Utilities in that group already.");
+	expect(() => m.addLedger({ chart: personal(), name: "Bonus", type: "income", parent: home })).toThrow("an expense group");
+	expect(() => m.addLedger({ chart: personal(), name: "House", type: "asset" })).toThrow("income or expense");
+	m.changeLedger(category("Food"), { type: "income" });
+	expect(m.ledger(category("Groceries"))!.type).toBe("income");
+	const opening = m.systemLedger(personal(), "opening");
+	expect(() => m.changeLedger(opening.id, { type: "income" })).toThrow("can be renamed");
+	expect(m.changeLedger(opening.id, { name: "Starting balances" })!.after.name).toBe("Starting balances");
+	expect(m.moveLedger(category("Interest"), true)).toEqual({ from: 2, to: 1 });
+	expect(m.moveLedger(category("Interest"), true)).toBeUndefined();
+});
+
+test("deleting a category moves its postings to another, or to uncategorized by their sign, and its counterparties' default", () => {
 	const a = checking();
-	const card = m.addAccount({ name: "Visa card", type: "credit", opening: -30_000, openingDate: "2026-11-01" });
+	const groceries = category("Groceries");
+	const grocer = m.addCounterparty({ name: "Greenleaf Market", ledger: groceries });
+	const spend = m.addTransaction({ account: a.id, amount: -4_520, date: "2026-12-03", category: groceries, counterparty: grocer.id });
+	const refund = m.addTransaction({ account: a.id, amount: 500, date: "2026-12-04", category: groceries });
+	m.deleteLedger(groceries, category("Food"));
+	expect(lines(spend)[1]).toEqual(["Food", 4_520]);
+	expect(m.counterparty(grocer.id)!.ledger).toBe(category("Food"));
+	const gone = m.deleteLedger(category("Food"))!;
+	expect(gone.entries).toHaveLength(2);
+	expect(lines(spend)[1]).toEqual(["Uncategorized expenses", 4_520]);
+	expect(lines(refund)[1]).toEqual(["Uncategorized income", -500]);
+	expect(m.counterparty(grocer.id)!.ledger).toBeNull();
+	expect(() => m.deleteLedger(m.systemLedger(personal(), "between").id)).toThrow("can't be deleted");
+});
+
+// ── financial accounts ──
+
+test("a financial account is metadata on its asset or liability ledger account, with a balanced opening entry", () => {
+	const a = checking();
+	expect(a).toMatchObject({ name: "Everyday checking", kind: "checking", opened: "2026-11-01", chart: personal(), archived: false });
+	expect(m.ledger(a.ledger)).toMatchObject({ name: "Everyday checking", type: "asset", chart: personal() });
+	expect(lines(m.openingEntry(a.id))).toEqual([["Everyday checking", 100_000], ["Opening balances", -100_000]]);
+	expect(m.opening(a.id)).toBe(100_000);
+	const card = m.addAccount({ name: "Visa card", kind: "credit", opening: -30_000, opened: "2026-11-01" });
+	expect(m.ledger(card.ledger)!.type).toBe("liability");
+	expect(() => m.addAccount({ name: " everyday  CHECKING " })).toThrow("There's an account named Everyday checking already.");
+	expect(() => m.addAccount({ name: "Card", kind: "bitcoin" as never })).toThrow("An account is checking, savings, credit card, cash, loan or other.");
+	expect(() => m.addAccount({ name: "Card", opened: "2026-12-20" })).toThrow("can't be after today");
+	expect(m.addAccount({ name: "Wallet" }).opened).toBe("2026-12-19");
+	expect(m.openingEntry(m.accountNamed("wallet")!.id)).toBeUndefined();
+	// The opening balance and date change the opening entry; zero removes it.
+	m.changeAccount(a.id, { opening: 120_000, opened: "2026-10-15" });
+	expect(m.openingEntry(a.id)).toMatchObject({ date: "2026-10-15" });
+	expect(m.opening(a.id)).toBe(120_000);
+	m.changeAccount(a.id, { opening: 0 });
+	expect(m.openingEntry(a.id)).toBeUndefined();
+	// Its kind retypes its ledger account; its name renames it.
+	m.changeAccount(card.id, { kind: "loan", name: "Car loan" });
+	expect(m.ledger(card.ledger)).toMatchObject({ name: "Car loan", type: "liability" });
+	const same = m.changeAccount(card.id, { notes: "" })!;
+	expect(same.after).toBe(same.before);
+});
+
+test("an account moves to another chart only before it has transactions; then it is archived, not deleted", () => {
+	const acme = m.addChart({ name: "Acme Ltd" });
+	const a = checking();
+	m.changeAccount(a.id, { chart: acme.id });
+	expect(m.account(a.id)!.chart).toBe(acme.id);
+	expect(lines(m.openingEntry(a.id))).toEqual([["Everyday checking", 100_000], ["Opening balances", -100_000]]);
+	expect(m.ledger(m.openingEntry(a.id)!.postings[1].ledger)!.chart).toBe(acme.id);
+	m.addTransaction({ account: a.id, amount: -1_000, date: "2026-12-01" });
+	expect(() => m.changeAccount(a.id, { chart: personal() })).toThrow("it stays in that chart");
+	expect(() => m.deleteAccount(a.id)).toThrow("archive it instead");
+	expect(() => m.changeAccount(a.id, { opened: "2026-12-05" })).toThrow("its opening date can't be after that");
+	const wallet = m.addAccount({ name: "Wallet", opening: 5_000 });
+	expect(m.deleteAccount(wallet.id)!.name).toBe("Wallet");
+	expect(m.ledger(wallet.ledger)).toBeUndefined();
+	expect(m.openingEntry(wallet.id)).toBeUndefined();
+});
+
+test("balances: the opening entry and every posting; cleared counts the cleared ones; each chart totals its open accounts", () => {
+	const a = checking();
+	const card = m.addAccount({ name: "Visa card", kind: "credit", opening: -30_000, opened: "2026-11-01" });
 	m.addTransaction({ account: a.id, amount: -4_520, date: "2026-12-01", cleared: true });
 	m.addTransaction({ account: a.id, amount: 250_000, date: "2026-12-02" });
 	m.addTransaction({ account: card.id, amount: -1_000, date: "2026-12-03" });
 	expect(m.balance(a.id)).toEqual({ balance: 345_480, cleared: 95_480, count: 2 });
-	expect(m.total()).toEqual({ balance: 345_480 - 31_000, cleared: 95_480 - 30_000 });
+	expect(m.chartTotals().get(personal())).toEqual({ balance: 345_480 - 31_000, cleared: 95_480 - 30_000 });
 	m.changeAccount(card.id, { archived: true });
-	expect(m.total().balance).toBe(345_480);
-	expect(m.runningBalances(a.id)).toEqual(
-		new Map([
-			[m.transactionsOf(a.id)[1].id, 95_480],
-			[m.transactionsOf(a.id)[0].id, 345_480],
-		]),
-	);
+	expect(m.chartTotals().get(personal())!.balance).toBe(345_480);
+	const [later, earlier] = m.entriesOf(a.id);
+	expect(m.runningBalances(a.id)).toEqual(new Map([[earlier.id, 95_480], [later.id, 345_480]]));
+	expect(() => m.addTransaction({ account: card.id, amount: -100 })).toThrow("Visa card is archived");
 });
 
-test("an account with transactions can't be deleted, and its opening date can't pass its first transaction", () => {
+// ── journal entries ──
+
+test("an entry is money that moved: today or earlier, not before an account opened, postings balancing in each chart", () => {
 	const a = checking();
-	const t = m.addTransaction({ account: a.id, amount: -100, date: "2026-11-10" });
-	expect(() => m.deleteAccount(a.id)).toThrow("archive it instead");
-	expect(() => m.changeAccount(a.id, { openingDate: "2026-11-11" })).toThrow("transactions from Nov 10, 2026");
-	m.deleteTransaction(t.id);
-	expect(m.deleteAccount(a.id)?.name).toBe("Everyday checking");
-});
-
-// ── categories ──
-
-test("a new Money has the default categories once, income first, each group followed by its categories", () => {
-	const all = m.categories();
-	const labels = m.categoryLabels();
-	const expected = DEFAULT_CATEGORIES.flatMap((c) => [c.name, ...(c.children ?? []).map((x) => `${c.name}: ${x}`)]);
-	expect(all.map((c) => labels.get(c.id))).toEqual(expected);
-	expect(all[0]).toMatchObject({ name: "Salary", type: "income", parent: null });
-	expect(m.category(category("Food: Groceries"))).toMatchObject({ type: "expense", parent: category("Food") });
-	// A name in one group only finds it by itself too.
-	expect(m.categoryNamed("groceries")?.id).toBe(category("Food: Groceries"));
-	m.store.close();
-	m = new Money(new Store(join(dir, "money.sqlite")), () => clock);
-	expect(m.categories()).toHaveLength(all.length);
-});
-
-test("groups are one level deep and of one type; names are unique among siblings", () => {
-	const food = category("Food");
-	const snacks = m.addCategory({ name: "Snacks", parent: food });
-	expect(snacks).toMatchObject({ type: "expense", parent: food });
-	expect(m.addCategory({ name: "Snacks" }).parent).toBeNull();
-	expect(() => m.addCategory({ name: "snacks", parent: food })).toThrow("There's a category named Snacks in that group already.");
-	expect(() => m.addCategory({ name: "Crisps", parent: snacks.id })).toThrow("groups are one level deep");
-	expect(() => m.addCategory({ name: "Tips", type: "income", parent: food })).toThrow("Food is an expense group.");
-	expect(() => m.changeCategory(food, { parent: category("Home") })).toThrow("It is a group with categories in it");
-	expect(() => m.changeCategory(snacks.id, { type: "income" })).toThrow("It is in Food, an expense group");
-	// A group's type is its categories' too.
-	m.changeCategory(food, { type: "income" });
-	expect(m.category(snacks.id)!.type).toBe("income");
-	expect(m.categories().findIndex((c) => c.id === food)).toBeLessThan(m.categories().findIndex((c) => c.name === "Home"));
-});
-
-test("deleting a category moves its transactions and payees, and takes the categories in it out of the group", () => {
-	const a = checking();
-	const food = category("Food");
-	const groceries = category("Food: Groceries");
-	const p = m.addPayee({ name: "Greenleaf Market", category: groceries });
-	const t = m.addTransaction({ account: a.id, amount: -100, category: groceries, payee: p.id, date: "2026-12-01" });
-	const gone = m.deleteCategory(groceries, category("Shopping"))!;
-	expect(gone.moved.map((x) => x.id)).toEqual([t.id]);
-	expect(m.transaction(t.id)!.category).toBe(category("Shopping"));
-	expect(m.payee(p.id)!.category).toBe(category("Shopping"));
-	const eating = category("Food: Eating out");
-	expect(() => m.deleteCategory(food, eating)).toThrow("is in this group");
-	expect(m.deleteCategory(food)!.ungrouped.map((c) => c.id)).toEqual([eating]);
-	expect(m.category(eating)!.parent).toBeNull();
-	expect(m.categoryLabels().get(eating)).toBe("Eating out");
-});
-
-test("a category moves among its siblings", () => {
-	const fuel = category("Transport: Fuel");
-	expect(m.moveCategory(fuel, true)).toBeUndefined();
-	expect(m.moveCategory(fuel, false)).toEqual({ from: 1, to: 2 });
-	expect(m.childrenOf(category("Transport")).map((c) => c.name)).toEqual(["Public transport", "Fuel", "Car upkeep"]);
-	const tops = () => m.siblings({ type: "income", parent: null }).map((c) => c.name);
-	m.moveCategory(category("Other income"), true);
-	expect(tops()).toEqual(["Salary", "Interest", "Other income", "Gifts received"]);
-});
-
-// ── payees ──
-
-test("payees have unique names; deleting one leaves its transactions without a payee", () => {
-	const a = checking();
-	const p = m.addPayee({ name: "Greenleaf Market" });
-	expect(() => m.addPayee({ name: "greenleaf market" })).toThrow("There's a payee named Greenleaf Market already.");
-	expect(m.payeeNamed(" GREENLEAF   market ")?.id).toBe(p.id);
-	const t = m.addTransaction({ account: a.id, amount: -100, payee: p.id, date: "2026-12-01" });
-	expect(m.deletePayee(p.id)!.transactions.map((x) => x.id)).toEqual([t.id]);
-	expect(m.transaction(t.id)!.payee).toBeNull();
-});
-
-// ── transactions ──
-
-test("a transaction is money that moved: a day from the account's opening to today, a non-zero amount", () => {
-	const a = checking();
+	const groceries = category("Groceries");
 	expect(() => m.addTransaction({ account: a.id, amount: -100, date: "2026-12-20" })).toThrow("can't be after today");
-	expect(() => m.addTransaction({ account: a.id, amount: -100, date: "2026-10-31" })).toThrow("opened on Nov 1, 2026");
+	expect(() => m.addTransaction({ account: a.id, amount: -100, date: "2026-10-01" })).toThrow("opened on Nov 1, 2026");
 	expect(() => m.addTransaction({ account: a.id, amount: 0 })).toThrow("can't be zero");
-	expect(() => m.addTransaction({ account: 999, amount: 5 })).toThrow("That account is no longer here.");
-	expect(() => m.addTransaction({ account: a.id, amount: 5, category: 999 })).toThrow("That category is no longer here.");
-	const t = m.addTransaction({ account: a.id, amount: -100, date: "2026-12-01" });
-	expect(m.store.revisions(t.id)[0].validFrom).toBe("2026-12-01");
-	m.changeAccount(a.id, { archived: true });
-	expect(() => m.addTransaction({ account: a.id, amount: -100 })).toThrow("is archived: unarchive it first");
-	// One already on it can still be changed.
-	expect(m.changeTransaction(t.id, { notes: "Fixed" })!.after.notes).toBe("Fixed");
+	expect(() => m.addEntry({ postings: [{ ledger: a.ledger, amount: -100 }, { ledger: groceries, amount: 90 }] })).toThrow("don't balance");
+	expect(() => m.addEntry({ postings: [{ ledger: groceries, amount: 100 }, { ledger: category("Salary"), amount: -100 }] })).toThrow("one of your accounts");
+	const e = m.addTransaction({ account: a.id, amount: -4_520, date: "2026-12-03", category: groceries });
+	expect(lines(e)).toEqual([["Everyday checking", -4_520], ["Groceries", 4_520]]);
+	expect(m.shape(e)).toBe("simple");
+	expect(m.store.revisions(e.id)[0].validFrom).toBe("2026-12-03");
+	// Without a category: uncategorized expenses for money out, income for money in.
+	expect(lines(m.addTransaction({ account: a.id, amount: -100 }))[1]).toEqual(["Uncategorized expenses", 100]);
+	expect(lines(m.addTransaction({ account: a.id, amount: 100 }))[1]).toEqual(["Uncategorized income", -100]);
+	const acme = m.addChart({ name: "Acme" });
+	expect(() => m.addTransaction({ account: a.id, amount: -100, category: m.categoryNamed("Salaries", acme.id)!.id })).toThrow("is in Acme");
 });
 
-test("transactions list newest first, by day and then the later added", () => {
+test("the register: amount, category, account and cleared change the entry and keep it balanced", () => {
 	const a = checking();
-	const first = m.addTransaction({ account: a.id, amount: -1, date: "2026-12-01" });
-	const later = m.addTransaction({ account: a.id, amount: -2, date: "2026-12-05" });
-	const sameDay = m.addTransaction({ account: a.id, amount: -3, date: "2026-12-01" });
-	expect(m.transactions().map((t) => t.id)).toEqual([later.id, sameDay.id, first.id]);
+	const savings = m.addAccount({ name: "Savings", kind: "savings", opened: "2026-11-01" });
+	const e = m.addTransaction({ account: a.id, amount: -1_000, date: "2026-12-03" });
+	m.setAmount(e.id, 1, 2_500);
+	expect(lines(e)).toEqual([["Everyday checking", 2_500], ["Uncategorized income", -2_500]]);
+	m.setCategory(e.id, category("Salary"));
+	m.setAmount(e.id, 1, -300);
+	expect(lines(e)).toEqual([["Everyday checking", -300], ["Salary", 300]]);
+	m.setAccount(e.id, 1, savings.id);
+	m.setCleared(e.id, 1, true);
+	expect(m.entry(e.id)!.postings[0]).toMatchObject({ ledger: savings.ledger, cleared: true });
+	expect(m.store.revisions(e.id).length).toBe(6);
+	const same = m.changeEntry(e.id, { notes: "" })!;
+	expect(same.after).toBe(same.before);
 });
 
-// ── transfers ──
-
-test("a transfer is one linked pair: out of one account, into another, equal and opposite", () => {
+test("splits: added, changed and removed on the entry seen from an account, which takes up their amounts", () => {
 	const a = checking();
-	const s = m.addAccount({ name: "Savings", type: "savings", openingDate: "2026-11-01" });
-	const { out, in: into } = m.addTransfer({ from: a.id, to: s.id, amount: 50_000, date: "2026-12-10", notes: "Rainy day" });
-	expect(out).toMatchObject({ account: a.id, amount: -50_000, transfer: into.id, payee: null, category: null, notes: "Rainy day" });
-	expect(into).toMatchObject({ account: s.id, amount: 50_000, transfer: out.id });
-	expect(m.transferOf(into)).toEqual({ out, in: into });
+	const savings = m.addAccount({ name: "Savings", kind: "savings", opened: "2026-11-01" });
+	const e = m.addTransaction({ account: a.id, amount: -12_000, date: "2026-12-03", category: category("Groceries") });
+	m.addSplit(e.id, 1, { ledger: category("Home: Repairs"), amount: 3_000, memo: "Paint" });
+	expect(lines(e)).toEqual([["Everyday checking", -15_000], ["Groceries", 12_000], ["Repairs", 3_000]]);
+	expect(m.shape(m.entry(e.id)!)).toBe("split");
+	m.changeSplit(e.id, 1, 2, { amount: 9_000 });
+	expect(lines(e)).toEqual([["Everyday checking", -12_000], ["Groceries", 9_000], ["Repairs", 3_000]]);
+	// A split to another account is part of a transfer.
+	m.addSplit(e.id, 1, { ledger: savings.ledger, amount: 1_000 });
+	expect(m.balance(savings.id).balance).toBe(1_000);
+	expect(() => m.addSplit(e.id, 1, { ledger: savings.ledger, amount: 5 })).toThrow("Savings is in it already");
+	expect(() => m.addSplit(e.id, 1, { ledger: m.systemLedger(personal(), "opening").id, amount: 5 })).toThrow("a category or one of your accounts");
+	// Changing the total puts the difference on an uncategorized split.
+	m.setAmount(e.id, 1, -14_000);
+	expect(lines(e).at(-1)).toEqual(["Uncategorized expenses", 1_000]);
+	m.setAmount(e.id, 1, -13_000);
+	expect(lines(e).map((l) => l[0])).not.toContain("Uncategorized expenses");
+	m.removeSplit(e.id, 1, 3);
+	expect(lines(e)).toEqual([["Everyday checking", -10_000], ["Groceries", 9_000], ["Savings", 1_000]]);
+	m.removeSplit(e.id, 1, 4);
+	expect(() => m.removeSplit(e.id, 1, 2)).toThrow("only split");
+});
+
+test("a transfer in one chart is two postings; changing it keeps them equal and opposite", () => {
+	const a = checking();
+	const savings = m.addAccount({ name: "Savings", kind: "savings", opened: "2026-11-01" });
+	const wallet = m.addAccount({ name: "Wallet", kind: "cash", opened: "2026-11-01" });
+	const t = m.addTransfer({ from: a.id, to: savings.id, amount: 50_000, date: "2026-12-01", cleared: true });
+	expect(lines(t)).toEqual([["Everyday checking", -50_000], ["Savings", 50_000]]);
+	expect(m.shape(t)).toBe("transfer");
+	expect(m.perspective(t).ledger).toBe(a.ledger);
+	expect(m.perspective(t, [savings.id]).ledger).toBe(savings.ledger);
+	m.changeTransfer(t.id, { to: wallet.id, amount: 6_000, notes: "Cash" });
+	expect(lines(t)).toEqual([["Everyday checking", -6_000], ["Wallet", 6_000]]);
+	expect(() => m.changeTransfer(t.id, { to: a.id })).toThrow("between two accounts");
 	expect(() => m.addTransfer({ from: a.id, to: a.id, amount: 1 })).toThrow("between two accounts");
-	expect(m.balance(a.id).balance + m.balance(s.id).balance).toBe(100_000);
 });
 
-test("changing one side of a transfer changes the other; each side keeps its own cleared flag", () => {
+test("a transfer across charts posts in both, each balanced by its own counter-account (Between charts unless chosen)", () => {
 	const a = checking();
-	const s = m.addAccount({ name: "Savings", type: "savings", openingDate: "2026-11-01" });
-	const card = m.addAccount({ name: "Card", type: "credit", openingDate: "2026-11-01" });
-	const { out, in: into } = m.addTransfer({ from: a.id, to: s.id, amount: 50_000, date: "2026-12-10" });
-	m.changeTransfer(into.id, { amount: 70_000, date: "2026-12-11", notes: "More" });
-	expect(m.transaction(out.id)).toMatchObject({ amount: -70_000, date: "2026-12-11", notes: "More" });
-	expect(m.transaction(into.id)).toMatchObject({ amount: 70_000, date: "2026-12-11", notes: "More" });
-	m.changeTransfer(out.id, { to: card.id });
-	expect(m.transaction(into.id)!.account).toBe(card.id);
-	expect(() => m.changeTransfer(out.id, { from: card.id })).toThrow("between two accounts");
-	m.changeTransaction(out.id, { cleared: true });
-	expect(m.transaction(into.id)!.cleared).toBe(false);
-	expect(() => m.changeTransaction(out.id, { payee: m.addPayee({ name: "X" }).id })).toThrow("A transfer has no payee or category.");
-	// Nothing changed when one side was refused.
-	expect(m.transaction(out.id)!.payee).toBeNull();
+	const acme = m.addChart({ name: "Acme Ltd", entityName: "Acme Ltd" });
+	const business = m.addAccount({ name: "Acme checking", chart: acme.id, opening: 900_000, opened: "2026-11-01" });
+	// Paying yourself a salary from the company: an expense in its books, income in yours.
+	const t = m.addTransfer({ from: business.id, to: a.id, amount: 400_000, date: "2026-12-01", fromBooked: m.categoryNamed("Salaries", acme.id)!.id, toBooked: category("Salary") });
+	expect(lines(t)).toEqual([["Acme checking", -400_000], ["Everyday checking", 400_000], ["Salaries", 400_000], ["Salary", -400_000]]);
+	expect(m.shape(t)).toBe("transfer");
+	expect(m.crossChart(t)).toBe(true);
+	const plain = m.addTransfer({ from: a.id, to: business.id, amount: 10_000, date: "2026-12-02" });
+	expect(lines(plain)).toEqual([["Everyday checking", -10_000], ["Acme checking", 10_000], ["Between charts", 10_000], ["Between charts", -10_000]]);
+	expect(m.ledger(m.entry(plain.id)!.postings[2].ledger)!.chart).toBe(personal());
+	// Its amount moves all four; each chart keeps what it booked it as.
+	m.setAmount(t.id, 2, 350_000);
+	expect(lines(t)).toEqual([["Acme checking", -350_000], ["Everyday checking", 350_000], ["Salaries", 350_000], ["Salary", -350_000]]);
+	m.changeTransfer(t.id, { amount: 300_000, toBooked: category("Other income") });
+	expect(lines(t)).toEqual([["Acme checking", -300_000], ["Everyday checking", 300_000], ["Salaries", 300_000], ["Other income", -300_000]]);
+	expect(() => m.changeTransfer(t.id, { fromBooked: category("Groceries") })).toThrow("Choose a ledger account of Acme Ltd");
+	// Into one chart, its counter-postings go.
+	const savings = m.addAccount({ name: "Savings", opened: "2026-11-01" });
+	m.changeTransfer(t.id, { from: savings.id });
+	expect(lines(t)).toEqual([["Savings", -300_000], ["Everyday checking", 300_000]]);
+	expect(m.balance(business.id).balance).toBe(900_000 + 10_000);
+	expect(() => m.setAccount(plain.id, 1, business.id)).toThrow("is in Acme Ltd");
 });
 
-test("deleting either side of a transfer deletes both, with their receipt links", () => {
+test("entries list newest first; deleting one takes its attribution, settlements and receipt links", () => {
 	const a = checking();
-	const s = m.addAccount({ name: "Savings", type: "savings", openingDate: "2026-11-01" });
-	const { out, in: into } = m.addTransfer({ from: a.id, to: s.id, amount: 1_000, date: "2026-12-10" });
-	const r = m.addReceipt({ transaction: into.id, path: "/tmp/slip.pdf" });
-	expect(m.deleteTransaction(into.id).map((t) => t.id).sort()).toEqual([out.id, into.id].sort());
-	expect(m.transactions()).toEqual([]);
-	expect(m.receipt(r.id)).toBeUndefined();
+	const first = m.addTransaction({ account: a.id, amount: -100, date: "2026-12-01" });
+	const second = m.addTransaction({ account: a.id, amount: -200, date: "2026-12-01" });
+	const older = m.addTransaction({ account: a.id, amount: -300, date: "2026-11-20" });
+	expect(m.entries().map((e) => e.id)).toEqual([second.id, first.id, older.id]);
+	m.replaceAttribution(first.id, 2, [{ ...unclassified(100), unclassified: false }]);
+	m.addDocument({ entry: first.id, path: "/tmp/r.pdf" });
+	m.deleteEntry(first.id);
+	expect(m.attributionsOf(first.id)).toEqual([]);
+	expect(m.documentsOf({ entry: first.id })).toEqual([]);
+	expect(() => m.deleteEntry(m.openingEntry(a.id)!.id)).toThrow("changed on its account");
 });
 
-// ── receipts ──
+// ── attribution ──
 
-test("receipts link to the person's files where they are; paths are made absolute", () => {
+test("attribution: portions sum to the posting with its sign; replacing a set is one revision; unclassified is explicit", () => {
 	const a = checking();
-	const t = m.addTransaction({ account: a.id, amount: -100, date: "2026-12-01" });
+	const e = m.addTransaction({ account: a.id, amount: -12_000, date: "2026-12-03", category: category("Car upkeep") });
+	expect(m.portions(e.id, 2)).toEqual([unclassified(12_000)]);
+	expect(m.unclassifiedIn(m.entry(e.id)!)).toBe(true);
+	const car = { subject: "7", subjectName: "Blue hatchback", context: "9", contextName: "Car insurance", unclassified: false };
+	m.replaceAttribution(e.id, 2, [{ ...car, amount: 9_000 }, unclassified(3_000)]);
+	expect(() => m.replaceAttribution(e.id, 2, [{ ...car, amount: 9_000 }])).toThrow("add up to 9000 minor units, not the posting's 12000");
+	expect(() => m.replaceAttribution(e.id, 2, [{ ...car, amount: 13_000 }, unclassified(-1_000)])).toThrow("the posting's sign");
+	expect(() => m.replaceAttribution(e.id, 2, [{ ...car, subject: "x", amount: 12_000 }])).toThrow("isn't one of World's");
+	const record = m.attributionRecord(e.id, 2)!;
+	expect(m.store.revisions(record.id)).toHaveLength(1);
+	// A stale revision is refused; a fresh one replaces the set whole.
+	expect(() => m.replaceAttribution(e.id, 2, [{ ...car, amount: 12_000 }], 0)).toThrow("changed meanwhile");
+	m.replaceAttribution(e.id, 2, [{ ...car, amount: 12_000 }], 1);
+	expect(m.store.revisions(record.id)).toHaveLength(2);
+	expect(m.unclassifiedIn(m.entry(e.id)!)).toBe(false);
+	// Classified about nothing in particular is not unclassified.
+	m.setPortion(e.id, 2, 0, { subject: null, context: null, unclassified: false });
+	expect(m.portions(e.id, 2)[0]).toMatchObject({ subject: null, context: null, unclassified: false, subjectName: "" });
+	m.setPortion(e.id, 2, 0, { subject: "7", subjectName: "Blue hatchback" });
+	expect(m.portions(e.id, 2)[0].unclassified).toBe(false);
+	m.setPortion(e.id, 2, 0, { subject: null });
+	expect(m.portions(e.id, 2)[0].unclassified).toBe(true);
+});
+
+test("portions split off and merge back; a posting's new amount is taken up by its set", () => {
+	const a = checking();
+	const e = m.addTransaction({ account: a.id, amount: -12_000, date: "2026-12-03", category: category("Car upkeep"), attribution: { subject: "7", subjectName: "Blue hatchback", context: null, contextName: "", unclassified: false } });
+	m.splitPortion(e.id, 2, 0, { amount: 2_000, subject: "8", subjectName: "Pepper" });
+	expect(m.portions(e.id, 2).map((p) => [p.subjectName, p.amount])).toEqual([["Blue hatchback", 10_000], ["Pepper", 2_000]]);
+	expect(() => m.splitPortion(e.id, 2, 1, { amount: 2_000 })).toThrow("less than");
+	m.setAmount(e.id, 1, -15_000);
+	expect(m.portions(e.id, 2).map((p) => [p.subjectName || "?", p.amount, p.unclassified])).toEqual([["Blue hatchback", 10_000, false], ["Pepper", 2_000, false], ["?", 3_000, true]]);
+	m.setAmount(e.id, 1, -11_000);
+	expect(m.portions(e.id, 2).map((p) => p.amount)).toEqual([10_000, 1_000]);
+	m.removePortion(e.id, 2, 1);
+	expect(m.portions(e.id, 2).map((p) => p.amount)).toEqual([11_000]);
+	expect(() => m.removePortion(e.id, 2, 0)).toThrow("only portion");
+	// A flipped sign flips the set; a posting that goes takes its set.
+	expect(rescale([{ ...unclassified(-60), unclassified: false }, unclassified(-40)], 80)).toEqual([{ ...unclassified(60), unclassified: false }, unclassified(20)]);
+	m.addSplit(e.id, 1, { ledger: category("Fuel"), amount: 500 });
+	m.replaceAttribution(e.id, 3, [{ ...unclassified(500), unclassified: false }]);
+	m.removeSplit(e.id, 1, 3);
+	expect(m.attributionRecord(e.id, 3)).toBeUndefined();
+});
+
+// ── counterparties and documents ──
+
+test("counterparties have unique names, a default category and an optional World thing; deleting one keeps its entries", () => {
+	const a = checking();
+	const c = m.addCounterparty({ name: "Northside Garage", ledger: category("Car upkeep"), subject: "5", subjectName: "Northside Garage" });
+	expect(() => m.addCounterparty({ name: "northside  garage" })).toThrow("There's a counterparty named Northside Garage already.");
+	expect(() => m.addCounterparty({ name: "X", ledger: m.systemLedger(personal(), "opening").id })).toThrow("category is no longer here");
+	const e = m.addTransaction({ account: a.id, amount: -100, counterparty: c.id });
+	expect(m.deleteCounterparty(c.id)!.entries.map((x) => x.id)).toEqual([e.id]);
+	expect(m.entry(e.id)!.counterparty).toBeNull();
+	const d = m.addCounterparty({ name: "Client" });
+	m.addObligation({ chart: personal(), creditor: { kind: "entity" }, debtor: { kind: "counterparty", id: d.id }, due: "2027-01-01", amount: 100 });
+	expect(() => m.deleteCounterparty(d.id)).toThrow("party to an obligation");
+});
+
+test("documents link to the person's files where they are, on an entry or an obligation; paths are made absolute", () => {
+	const a = checking();
+	const e = m.addTransaction({ account: a.id, amount: -100 });
 	expect(checkPath("~/Documents/r.pdf")).toBe(join(homedir(), "Documents/r.pdf"));
 	expect(checkPath("file:///tmp/r.pdf")).toBe("/tmp/r.pdf");
 	expect(() => checkPath("Documents/r.pdf")).toThrow("full path");
-	const r = m.addReceipt({ transaction: t.id, path: "~/Receipts/Greenleaf.pdf" });
-	expect(r).toMatchObject({ title: "Greenleaf.pdf", path: join(homedir(), "Receipts/Greenleaf.pdf") });
-	expect(m.shownPath(r)).toBe("~/Receipts/Greenleaf.pdf");
-	const own = m.addReceipt({ transaction: t.id, path: "Sample receipts/x.txt", title: "Sample" }, { inData: true });
-	expect(m.filePath(own)).toBe(join(dir, "Sample receipts/x.txt"));
-	expect(m.shownPath(own)).toBe("Money data/Sample receipts/x.txt");
-	expect(m.receiptsOf(t.id).map((x) => x.title)).toEqual(["Greenleaf.pdf", "Sample"]);
-	expect(m.receiptCounts().get(t.id)).toBe(2);
+	const d = m.addDocument({ entry: e.id, path: "~/Receipts/Groceries.pdf" });
+	expect(d).toMatchObject({ title: "Groceries.pdf", path: join(homedir(), "Receipts/Groceries.pdf"), obligation: null });
+	expect(m.shownPath(d)).toBe("~/Receipts/Groceries.pdf");
+	const sample = m.addDocument({ entry: e.id, path: "Sample receipts/x.txt" }, { inData: true });
+	expect(m.filePath(sample)).toBe(join(dir, "Sample receipts/x.txt"));
+	expect(m.shownPath(sample)).toBe("Money data/Sample receipts/x.txt");
+	expect(m.receiptCounts().get(e.id)).toBe(2);
+	expect(() => m.addDocument({ path: "/tmp/x" })).toThrow("linked to a transaction or an obligation");
+});
+
+// ── obligations ──
+
+function invoices() {
+	const a = checking();
+	const client = m.addCounterparty({ name: "Harbor Clinic" });
+	const landlord = m.addCounterparty({ name: "Lakeside Property" });
+	const issued = m.addObligation({ chart: personal(), creditor: { kind: "entity" }, debtor: { kind: "counterparty", id: client.id }, reference: "INV-001", due: "2026-12-31", amount: 200_000 });
+	const received = m.addObligation({ chart: personal(), creditor: { kind: "counterparty", id: landlord.id }, debtor: { kind: "entity" }, reference: "Rent December", due: "2026-12-01", amount: 140_000 });
+	return { a, client, landlord, issued, received };
+}
+
+test("an obligation is between the chart's reporting entity and a counterparty; outstanding and status are derived", () => {
+	const { client, issued, received } = invoices();
+	expect(m.direction(issued)).toBe("receivable");
+	expect(m.direction(received)).toBe("payable");
+	expect(m.obligationTitle(issued)).toBe("Harbor Clinic · INV-001");
+	expect(m.status(issued)).toBe("open");
+	expect(m.status(received)).toBe("overdue");
+	expect(m.outstanding(issued)).toBe(200_000);
+	expect(() => m.addObligation({ chart: personal(), creditor: { kind: "entity" }, debtor: { kind: "entity" }, due: "2027-01-01", amount: 1 })).toThrow("between the chart's reporting entity and a counterparty");
+	expect(() => m.addObligation({ chart: personal(), creditor: { kind: "entity" }, debtor: { kind: "counterparty", id: client.id }, due: "2027-01-01", amount: 0 })).toThrow("more than zero");
+	m.changeObligation(issued.id, { void: true });
+	expect(m.status(m.obligation(issued.id)!)).toBe("void");
+	expect(m.store.revisions(issued.id)).toHaveLength(2);
+});
+
+test("settlements apply cash postings partly and many-to-many, within what's left of each and what's outstanding", () => {
+	const { a, client, issued, received } = invoices();
+	const second = m.addObligation({ chart: personal(), creditor: { kind: "entity" }, debtor: { kind: "counterparty", id: client.id }, reference: "INV-002", due: "2027-01-31", amount: 50_000 });
+	const receipt = m.addTransaction({ account: a.id, amount: 180_000, date: "2026-12-10", counterparty: client.id, category: category("Other income") });
+	const rent = m.addTransaction({ account: a.id, amount: -140_000, date: "2026-12-02" });
+	expect(m.settleCandidates(m.obligation(issued.id)!).map((c) => c.entry.id)).toEqual([receipt.id]);
+	m.settle({ obligation: issued.id, entry: receipt.id, posting: 1, amount: 150_000 });
+	expect(m.status(m.obligation(issued.id)!)).toBe("partly");
+	expect(m.outstanding(m.obligation(issued.id)!)).toBe(50_000);
+	expect(m.capacity(receipt.id, 1)).toBe(30_000);
+	expect(() => m.settle({ obligation: second.id, entry: receipt.id, posting: 1, amount: 40_000 })).toThrow("Only 30000 minor units of that transaction are left");
+	m.settle({ obligation: second.id, entry: receipt.id, posting: 1, amount: 30_000 });
+	expect(() => m.settle({ obligation: issued.id, entry: receipt.id, posting: 2, amount: 1 })).toThrow("money in or out of one of your accounts");
+	expect(() => m.settle({ obligation: received.id, entry: receipt.id, posting: 1, amount: 1 })).toThrow("settle it with money out");
+	const later = m.addTransaction({ account: a.id, amount: 60_000, date: "2026-12-12" });
+	expect(() => m.settle({ obligation: issued.id, entry: later.id, posting: 1, amount: 60_000 })).toThrow("Only 50000 minor units are outstanding");
+	m.settle({ obligation: issued.id, entry: later.id, posting: 1, amount: 50_000 });
+	expect(m.status(m.obligation(issued.id)!)).toBe("paid");
+	m.settle({ obligation: received.id, entry: rent.id, posting: 1, amount: 140_000 });
+	expect(m.status(m.obligation(received.id)!)).toBe("paid");
+	// A settled posting can't go below what it settles; deleting its entry takes its settlements.
+	expect(() => m.setAmount(receipt.id, 1, 100_000)).toThrow("It settles Harbor Clinic · INV-001");
+	m.deleteEntry(later.id);
+	expect(m.status(m.obligation(issued.id)!)).toBe("partly");
+	expect(() => m.changeObligation(issued.id, { amount: 100_000 })).toThrow("150000 minor units of it are settled");
+});
+
+test("adjustments are signed changes to the claim; outstanding can't go below zero", () => {
+	const { a, issued } = invoices();
+	m.adjust({ obligation: issued.id, amount: -20_000, date: "2026-12-05", reason: "Agreed repair credit" });
+	expect(m.outstanding(m.obligation(issued.id)!)).toBe(180_000);
+	const receipt = m.addTransaction({ account: a.id, amount: 180_000, date: "2026-12-10" });
+	m.settle({ obligation: issued.id, entry: receipt.id, posting: 1, amount: 180_000 });
+	expect(m.status(m.obligation(issued.id)!)).toBe("paid");
+	expect(() => m.adjust({ obligation: issued.id, amount: -1 })).toThrow("below zero");
+	const [credit] = m.adjustmentsOf(issued.id);
+	m.removeAdjustment(credit.id);
+	expect(m.outstanding(m.obligation(issued.id)!)).toBe(20_000);
+	const fee = m.adjust({ obligation: issued.id, amount: 1_500, reason: "Late fee" });
+	expect(m.outstanding(m.obligation(issued.id)!)).toBe(21_500);
+	const rest = m.addTransaction({ account: a.id, amount: 21_500, date: "2026-12-11" });
+	m.settle({ obligation: issued.id, entry: rest.id, posting: 1, amount: 21_500 });
+	expect(() => m.removeAdjustment(fee.id)).toThrow("more would be settled than owed");
+	m.deleteObligation(issued.id);
+	expect(m.settlementsOfEntry(receipt.id)).toEqual([]);
 });

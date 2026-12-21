@@ -5,7 +5,7 @@
     "": {
       "name": "toolbelt-money",
       "dependencies": {
-        "@toolbelt/sdk": "https://github.com/tkarakai/toolbelt/releases/download/sdk-v0.35.0/toolbelt-sdk-0.35.0.tgz",
+        "@toolbelt/sdk": "https://github.com/tkarakai/toolbelt/releases/download/sdk-v0.36.0/toolbelt-sdk-0.36.0.tgz",
       },
       "devDependencies": {
         "@types/bun": "1.4.5",
@@ -14,7 +14,7 @@
     },
   },
   "packages": {
-    "@toolbelt/sdk": ["@toolbelt/sdk@https://github.com/tkarakai/toolbelt/releases/download/sdk-v0.35.0/toolbelt-sdk-0.35.0.tgz", { "bin": { "toolbelt-release": "./release/cli.js" } }, "sha512-GNuiF5GgGTXBOZ3fEh7zrBlG01azeN5J1z+1UEksuCR9mwmW8z5eZ3TGJ75OTTmo6+54K3OpBl5QBlIP2je9OQ=="],
+    "@toolbelt/sdk": ["@toolbelt/sdk@https://github.com/tkarakai/toolbelt/releases/download/sdk-v0.36.0/toolbelt-sdk-0.36.0.tgz", { "bin": { "toolbelt-release": "./release/cli.js" } }, "sha512-W5cfX+r94poscp5HooZtriFb94nv4HW4o4PcNfwKXSljajBJq66mZqdDyw10DlfPqRMIHIMu0H+Eaxw/Nf/NwA=="],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
