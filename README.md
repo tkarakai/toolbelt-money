@@ -64,7 +64,10 @@ level deep (Food: Groceries). Deleting a category in use asks where its transact
   changed. A drawer's **History** shows recent changes and can revert them.
 - **World** is optional. With it, Money's subject, context, entity and arrangement fields list
   World's people, things, arrangements and happenings; without it, Money shows the names it last
-  saw. Allow Money to use World's subjects in ToolBelt's plugin manager.
+  saw. Allow Money to use World's subjects in ToolBelt's plugin manager. In turn, Money offers
+  World what was spent on and earned from each of your people, things, arrangements and
+  happenings (its `attributions` service, described in [docs/architecture.md](docs/architecture.md#the-attributions-service)),
+  once you allow World to use it.
 - **Agents** you allow in Settings → Agent Access can read Money and add or change things; each
   change asks you first.
 

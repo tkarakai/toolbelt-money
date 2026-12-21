@@ -6,6 +6,7 @@
 import { dataDir, InvalidInput, PERSON, type Context, type PluginDefinition, type RecordChange, type RevertRecord, type View } from "@toolbelt/sdk";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { about, aboutParams, ATTRIBUTIONS, changedIds, fingerprints, IDS_LIMIT } from "./attributions";
 import { ACCOUNTS, bindLists, COUNTERPARTIES, OBLIGATIONS, SETTINGS, surface, TRANSACTIONS, ui } from "./declared";
 import { N } from "./labels";
 import { addDays, CURRENCIES, dateWords, HORIZON_DAYS, isAccountKind, isCategoryType, localDate, money, Money, parseAmount, type Doc, type Obligation, type Party, type Portion } from "./model";
@@ -79,6 +80,9 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 	let syncedDay: string | undefined;
 	let otherCurrency: string[] = [];
 	let midnight: ReturnType<typeof setTimeout> | undefined;
+	/** What `attributions` could answer per id when consumers last heard, and the pending comparison. */
+	let told: Map<string, string> | undefined;
+	let telling: ReturnType<typeof setTimeout> | undefined;
 	const m = () => (model ??= new Money(new Store(options.file ?? join(dataDir(), "money.sqlite")), now, dataDir, options.locale ?? macLocale));
 	const w = world({
 		now,
@@ -543,6 +547,23 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		return cash[0].posting;
 	}
 
+	/**
+	 * After a write has committed (a later tick), tells `attributions` consumers which subject and
+	 * context ids may answer differently now; many ids at once say "anything may have changed".
+	 */
+	function tellLater(ctx: Context) {
+		if (telling || !told) return;
+		telling = setTimeout(() => {
+			telling = undefined;
+			if (!model || !told) return;
+			const after = fingerprints(model);
+			const ids = changedIds(told, after);
+			told = after;
+			if (ids.length) ctx.services.notify(ATTRIBUTIONS, ids.length > IDS_LIMIT ? undefined : { ids });
+		}, 0);
+		(telling as { unref?: () => void }).unref?.();
+	}
+
 	return {
 		declared: ui,
 		views: {
@@ -599,6 +620,10 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				w.onState(ctx);
 				everyDay(ctx);
 			}
+			if (ctx.capabilities.has("services.changes")) {
+				told = fingerprints(mm);
+				mm.store.onWrite = () => tellLater(ctx);
+			}
 		},
 		onServiceState(service, _status, ctx) {
 			if (service === SUBJECTS) w.onState(ctx);
@@ -607,10 +632,21 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		onServiceChange(service, _change, ctx) {
 			if (service === SUBJECTS) return w.changed(ctx);
 		},
+		// Money's books, read for World's drawers (docs/architecture.md, "The attributions service").
+		services: {
+			[ATTRIBUTIONS]: {
+				methods: { about: (params) => about(m(), aboutParams(params)) },
+				// Money keeps nothing for a caller.
+				forget: () => {},
+			},
+		},
 		prepare: () => ({ ready: true }),
 		stop() {
 			if (midnight) clearTimeout(midnight);
 			midnight = undefined;
+			if (telling) clearTimeout(telling);
+			telling = undefined;
+			told = undefined;
 			model?.store.close();
 			model = undefined;
 			context = undefined;
