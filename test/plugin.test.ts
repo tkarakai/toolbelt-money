@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PERSON, type PluginMessage } from "@toolbelt/sdk";
+import { PERSON, type Preferences } from "@toolbelt/sdk";
 import { fakeHost, type FakeService } from "@toolbelt/sdk/testing";
 import { ACCOUNTS, COUNTERPARTIES, OBLIGATIONS, SETTINGS, surface, TRANSACTIONS, ui } from "../src/declared";
 import { Money } from "../src/model";
@@ -13,7 +13,7 @@ import { moneyPlugin } from "../src/plugin";
 import { SAMPLE_ACCOUNTS, SAMPLE_COUNTERPARTIES, SAMPLE_RECEIPTS, SAMPLE_TRANSACTIONS, SAMPLE_TRANSFERS } from "../src/sample";
 import { Store } from "../src/store";
 
-const CAPS = ["ui.core", "agent.declared-map", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "agent.required-fields", "services", "services.changes"];
+const CAPS = ["ui.core", "agent.declared-map", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "agent.required-fields", "services", "services.changes", "ui.typed-values", "preferences"];
 const AGENT = "agent-1";
 const T = surface(TRANSACTIONS);
 const A = surface(ACCOUNTS);
@@ -72,7 +72,7 @@ afterEach(() => {
 
 /** Opens the database the plugin uses, runs `fn` on it and closes it again. */
 function withMoney<R>(fn: (m: Money) => R): R {
-	const m = new Money(new Store(file), () => clock, () => dir, () => "en-US");
+	const m = new Money(new Store(file), () => clock, () => dir);
 	try {
 		return fn(m);
 	} finally {
@@ -92,17 +92,17 @@ function books(m: Money) {
 	m.addTransaction({ account: checking.id, counterparty: grocer.id, category: groceries, amount: -1_299, date: "2026-12-10", notes: "Milk and bread" });
 }
 
-/** The books, and a company's chart with its own account. */
-function company(m: Money) {
+/** The books, and a company's chart with its own account, in `currency` (US dollars by default). */
+function company(m: Money, currency?: string) {
 	books(m);
-	const studio = m.addChart({ name: "Northwind Studio Ltd", entityName: "Northwind Studio Ltd" });
+	const studio = m.addChart({ name: "Northwind Studio Ltd", entityName: "Northwind Studio Ltd", currency });
 	m.addAccount({ name: "Studio current account", chart: studio.id, opening: 1_000_000, opened: "2026-11-01" });
 	m.addCounterparty({ name: "Bluefin Design Co", ledger: m.categoryNamed("Sales", studio.id)!.id });
 }
 
-async function start(seed: (m: Money) => void = () => {}, options: { sandbox?: boolean; caps?: string[]; world?: boolean; api?: string } = {}) {
+async function start(seed: (m: Money) => void = () => {}, options: { sandbox?: boolean; caps?: string[]; world?: boolean; api?: string; preferences?: Partial<Preferences> } = {}) {
 	withMoney(seed);
-	host = fakeHost(moneyPlugin({ file, now: () => ++clock, open: (path, reveal) => void opened.push([path, reveal]), locale: () => "en-US" }), { sandbox: options.sandbox, services: options.world === false ? {} : { subjects: world(options.api) } });
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock, open: (path, reveal) => void opened.push([path, reveal]) }), { sandbox: options.sandbox, preferences: options.preferences, services: options.world === false ? {} : { subjects: world(options.api) } });
 	await host.hello(options.caps ?? CAPS);
 	for (const s of [T, A, C, O, S]) await host.open(s);
 	await host.idle();
@@ -110,14 +110,16 @@ async function start(seed: (m: Money) => void = () => {}, options: { sandbox?: b
 }
 
 const walk = (n: any): any[] => (n ? [n, ...(n.children ?? []).flatMap(walk)] : []);
-const tree = (s: string = T, instance: string = PERSON): any =>
-	(host!.messages.filter((m): m is Extract<PluginMessage, { type: "render" }> => m.type === "render" && m.surface === s && m.instance === instance).at(-1) as any)?.tree;
+/** A screen's latest tree as the person reads it: amounts and dates written by their preferences. */
+const tree = (s: string = T, instance: string = PERSON): any => host!.shown(s, instance);
 /** A page's table, by its id (each screen's first by default). */
 const table = (s: string = T, id?: string) => walk(tree(s)).find((n) => n.type === "table" && (id === undefined || n.id === id));
 const titleKey = (s: string) => (s === T ? "counterparty" : s === O ? "title" : "name");
 const text = (cell: any) => (cell && typeof cell === "object" ? cell.text : cell);
 /** A row's cells as their texts. */
 const plain = (r: any) => Object.fromEntries(Object.entries(r.cells).map(([k, v]) => [k, text(v)]));
+/** A cell's second line. */
+const sub = (cell: any) => (cell && typeof cell === "object" ? cell.sub : undefined);
 const titles = (s: string = T, id?: string) => table(s, id).rows.map((r: any) => text(r.cells[titleKey(s)]));
 const rowsTitled = (s: string, title: string, id?: string) => table(s, id).rows.filter((r: any) => text(r.cells[titleKey(s)]) === title);
 const row = (s: string, title: string, id?: string) => rowsTitled(s, title, id)[0];
@@ -128,6 +130,8 @@ const fields = (form: any) => Object.fromEntries(form.fields.map((f: any) => [f.
 const dialogForm = () => tree().dialog.children.find((n: any) => n.type === "form");
 const dialogFormOf = (s: string) => tree(s).dialog.children.find((n: any) => n.type === "form");
 const draft = (s: string, form: string, field: string, value: unknown) => event(s, "field", { form, field, value });
+/** A money field's value in US dollars. */
+const usd = (minor: number) => ({ minor, currency: "USD" });
 const ids = () =>
 	withMoney((m) => ({
 		checking: String(m.accountNamed("Everyday checking")!.id),
@@ -145,33 +149,35 @@ const ids = () =>
 test("a new Money shows empty screens, says to add an account first, and has the person's chart with its categories", async () => {
 	await start();
 	expect(table(T).rows).toEqual([]);
-	expect(tree(T).children[0]).toEqual({ type: "text", text: "Add a financial account on Financial accounts first: every journal entry is on one.", tone: "muted" });
+	expect(table(T).empty).toMatchObject({ title: "Add a financial account first", icon: "landmark" });
 	expect(tree(T).summary).toBe("0 journal entries · In $0.00 · Out $0.00");
 	expect(table(A).rows).toEqual([]);
 	expect(titles(S, "charts")).toEqual(["Personal"]);
 	expect(titles(S, "ledgers").slice(0, 5)).toEqual(["Uncategorized income", "Salary", "Interest", "Gifts received", "Other income"]);
-	expect(tree(S).summary).toBe("USD · 1 chart of accounts · 29 ledger accounts");
+	expect(tree(S).summary).toBe("1 chart of accounts in USD · 29 ledger accounts");
 });
 
 test("transactions list newest first, grouped by month, with signed amounts and their drawer", async () => {
 	await start(books);
 	expect(titles()).toEqual(["Greenleaf Market", "Greenleaf Market", "Acme Robotics Ltd"]);
 	const [milk, cardRow, pay] = table().rows;
-	expect(milk.group).toEqual([{ id: "2026-12", label: "December 2026", icon: "calendar" }]);
-	expect(pay.group[0].label).toBe("November 2026");
-	expect(milk.cells).toMatchObject({ category: "Food: Groceries", account: "Everyday checking", date: "Dec 10, 2026", amount: { text: "−$12.99" } });
+	// Each month says what came in and went out of it, net, in the amount column.
+	expect(milk.group).toEqual([{ id: "2026-12", label: "December 2026", icon: "calendar", summary: { label: "Net", value: "-$58.19", column: "amount" } }]);
+	expect(pay.group[0]).toMatchObject({ label: "November 2026", summary: { value: "+$3,000.00" } });
+	// What it was for is under who it was with.
+	expect(milk.cells).toMatchObject({ counterparty: { text: "Greenleaf Market", sub: "Food: Groceries" }, account: "Everyday checking", date: "Dec 10, 2026", amount: { text: "-$12.99" } });
 	expect(pay.cells.amount).toEqual({ text: "+$3,000.00", tone: "success" });
 	expect(pay.cells.counterparty.marks).toEqual([{ icon: "circle-check", tooltip: "Cleared" }]);
 	expect(cardRow.actions).toEqual(["clear", "delete-transaction"]);
 	expect(pay.actions).toEqual(["unclear", "delete-transaction"]);
 	const form = milk.pane.find((n: any) => n.type === "form");
-	expect(fields(form)).toMatchObject({ counterparty: "Greenleaf Market", amount: "-12.99", date: "2026-12-10", category: ids().groceries, account: ids().checking, subject: "", context: "", classified: false, cleared: false, notes: "Milk and bread" });
+	expect(fields(form)).toMatchObject({ counterparty: "Greenleaf Market", amount: usd(1299), flow: "out", date: "2026-12-10", category: ids().groceries, account: ids().checking, subject: "", context: "", classified: false, cleared: false, notes: "Milk and bread" });
 	expect(card(milk.pane, "Postings").actions.map((a: any) => a.id)).toEqual(["add-split", "split-attribution"]);
 	// One category with one portion: its attribution is in the form, not a card.
 	expect(card(milk.pane, "Attribution")).toBeUndefined();
 	expect(card(milk.pane, "Documents").actions.map((a: any) => a.id)).toEqual(["add-receipt"]);
 	expect(card(milk.pane, "History").children[0]).toMatchObject({ type: "history", row: milk.id });
-	expect(tree().summary).toBe("3 journal entries · In $3,000.00 · Out −$58.19");
+	expect(tree().summary).toBe("3 journal entries · In $3,000.00 · Out -$58.19");
 });
 
 test("filtered to one account, each transaction shows the balance after it, and the summary its balances", async () => {
@@ -179,7 +185,7 @@ test("filtered to one account, each transaction shows the balance after it, and 
 	const { checking, card: visa } = ids();
 	await host!.setView(T, PERSON, { filters: { account: [checking] } });
 	expect(table().columns.map((c: any) => c.key)).toContain("balance");
-	expect(table().rows.map((r: any) => r.cells.balance)).toEqual(["$3,987.01", "$4,000.00"]);
+	expect(table().rows.map((r: any) => text(r.cells.balance))).toEqual(["$3,987.01", "$4,000.00"]);
 	expect(tree().summary).toBe("2 journal entries · Balance $3,987.01 · Cleared $4,000.00");
 	await host!.setView(T, PERSON, { filters: { account: [checking, visa] } });
 	expect(table().columns.map((c: any) => c.key)).not.toContain("balance");
@@ -204,7 +210,7 @@ test("filters by category (a group takes its children), counterparty, date and a
 	await host!.setView(T, PERSON, { filters: { date: [], attribution: ["unclassified"] } });
 	expect(table().rows).toHaveLength(3);
 	await host!.setView(T, PERSON, { search: "milk", filters: { attribution: [] } });
-	expect(table().rows.map((r: any) => r.cells.amount.text)).toEqual(["−$12.99"]);
+	expect(table().rows.map((r: any) => r.cells.amount.text)).toEqual(["-$12.99"]);
 	await host!.setView(T, PERSON, { search: "45.20" });
 	expect(table().rows).toHaveLength(1);
 	await host!.setView(T, PERSON, { search: "nothing like this" });
@@ -216,14 +222,14 @@ test("New transaction: a new counterparty is added by name, an unsigned amount i
 	await event(T, "new-transaction", {});
 	expect(tree().dialog.id).toBe("transaction-new");
 	// It starts on the account used last, today.
-	expect(fields(dialogForm())).toMatchObject({ account: ids().checking, date: "2026-12-19", amount: "" });
+	expect(fields(dialogForm())).toMatchObject({ account: ids().checking, date: "2026-12-19", amount: null, flow: "out" });
 	await draft(T, "transaction-draft", "counterparty", "Quill & Ink Café");
 	await draft(T, "transaction-draft", "amount", "6.50");
 	await draft(T, "transaction-draft", "category", "Food: Eating out");
 	const result = await event(T, "save-transaction", { dialog: "transaction-new" });
 	expect(result.error).toBeUndefined();
 	const cafe = row(T, "Quill & Ink Café");
-	expect(cafe.cells).toMatchObject({ amount: { text: "−$6.50" }, category: "Food: Eating out", date: "Dec 19, 2026" });
+	expect(cafe.cells).toMatchObject({ amount: { text: "-$6.50" }, counterparty: { sub: "Food: Eating out" }, date: "Dec 19, 2026" });
 	expect(result.records).toEqual([{ row: cafe.id, kind: "add" }]);
 	expect(result.navigations).toEqual([{ screen: TRANSACTIONS, select: cafe.id }]);
 	expect(titles(C)).toContain("Quill & Ink Café");
@@ -234,14 +240,14 @@ test("New transaction: a counterparty fills its category; an income category mak
 	await start(books);
 	await event(T, "new-transaction", {});
 	await draft(T, "transaction-draft", "counterparty", "Acme Robotics Ltd");
-	expect(fields(dialogForm()).category).toBe(ids().salary);
-	await draft(T, "transaction-draft", "amount", "3,000");
+	expect(fields(dialogForm())).toMatchObject({ category: ids().salary, flow: "in" });
+	await draft(T, "transaction-draft", "amount", usd(300_000));
 	await event(T, "save-transaction", { dialog: "transaction-new" });
 	expect(table().rows[0].cells.amount.text).toBe("+$3,000.00");
 	await event(T, "new-transaction", {});
 	await draft(T, "transaction-draft", "amount", "+2.50");
 	await event(T, "save-transaction", { dialog: "transaction-new" });
-	expect(table().rows[0].cells).toMatchObject({ counterparty: { text: "No counterparty" }, amount: { text: "+$2.50" }, category: { text: "No ledger account" } });
+	expect(table().rows[0].cells).toMatchObject({ counterparty: { text: "No counterparty", sub: "No ledger account" }, amount: { text: "+$2.50" } });
 	expect(withMoney((m) => m.ledger(m.entries()[0].postings[1].ledger)!.name)).toBe("Uncategorized income");
 });
 
@@ -286,8 +292,9 @@ test("a refused Save says why in the dialog and adds nothing, not even the new c
 	expect(tree().dialog.children[0]).toEqual({ type: "text", text: result.error, tone: "danger" });
 	expect(titles(C)).not.toContain("Someone new");
 	expect(table().rows).toHaveLength(3);
-	await draft(T, "transaction-draft", "amount", "12.3.4");
-	expect((await event(T, "save-transaction", { dialog: "transaction-new" })).error).toContain("must be a number");
+	expect((await draft(T, "transaction-draft", "amount", "12.3.4")).error).toBe('The amount isn\'t an amount in USD: "12.3.4".');
+	// A money field in another currency is refused: these books are in US dollars.
+	expect((await draft(T, "transaction-draft", "amount", { minor: 500, currency: "EUR" })).error).toContain("Moving money between currencies comes later");
 });
 
 test("an agent's dialog is its own: the person's draft is untouched", async () => {
@@ -300,7 +307,7 @@ test("an agent's dialog is its own: the person's draft is untouched", async () =
 	const result = await agentEvent(T, "save-transaction", { dialog: "transaction-new" });
 	expect(result.error).toBeUndefined();
 	expect(result.navigations).toEqual([]);
-	expect(fields(dialogForm()).amount).toBe("1");
+	expect(fields(dialogForm()).amount).toEqual(usd(100));
 	expect(table().rows).toHaveLength(4);
 });
 
@@ -309,15 +316,25 @@ test("the drawer saves each field as it changes: counterparty by name, amount wi
 	const id = table().rows[0].id;
 	const set = (field: string, value: unknown) => event(T, "field", { form: "transaction", field, value, rowId: id });
 	expect((await set("amount", "15")).error).toBeUndefined();
-	expect(table().rows[0].cells.amount.text).toBe("−$15.00");
+	expect(table().rows[0].cells.amount.text).toBe("-$15.00");
 	expect(await set("amount", "-15.00")).toMatchObject({ unchanged: true });
 	await set("counterparty", "Corner Shop");
 	expect(table().rows[0].cells.counterparty.text).toBe("Corner Shop");
 	await set("category", "");
-	expect(table().rows[0].cells.category).toEqual({ text: "No ledger account", tone: "muted" });
+	expect(sub(table().rows[0].cells.counterparty)).toBe("No ledger account");
 	// An uncategorized one takes the new counterparty's default.
 	await set("counterparty", "Greenleaf Market");
-	expect(table().rows[0].cells.category).toBe("Food: Groceries");
+	expect(sub(table().rows[0].cells.counterparty)).toBe("Food: Groceries");
+	// In or out turns it round; a money field's value keeps the way it moved; "+" is money in.
+	await set("flow", "in");
+	expect(table().rows[0].cells.amount.text).toBe("+$15.00");
+	await set("amount", usd(1600));
+	expect(table().rows[0].cells.amount.text).toBe("+$16.00");
+	await set("amount", "-16");
+	expect(table().rows[0].cells.amount.text).toBe("-$16.00");
+	await set("amount", "+15");
+	await set("flow", "out");
+	expect(table().rows[0].cells.amount.text).toBe("-$15.00");
 	await set("account", ids().card);
 	expect(table().rows[0].cells.account).toBe("Visa card");
 	await set("subject", "Honda Civic");
@@ -364,25 +381,25 @@ test("splits: Add split divides it, the account's amount takes it up; Edit and R
 	const added = await event(T, "save-split", { dialog: "split-new" });
 	expect(added.error).toBeUndefined();
 	const r = () => table().rows.find((x: any) => x.id === id);
-	expect(r().cells).toMatchObject({ category: { text: "2 postings" }, amount: { text: "−$16.99" } });
+	expect(r().cells).toMatchObject({ counterparty: { sub: "2 postings", icon: "split" }, amount: { text: "-$16.99" } });
 	expect(r().facts).toMatchObject({ split: true });
 	const splits = () => card(r().pane, "Postings").children[0].items;
 	expect(splits().map((i: any) => [i.title, i.meta])).toEqual([
-		["Food: Groceries", "−$12.99"],
-		["Shopping", "−$4.00"],
+		["Food: Groceries", "-$12.99"],
+		["Shopping", "-$4.00"],
 	]);
 	// With splits, the drawer has no Category or attribution fields: each split has its own.
-	expect(r().pane[0].fields.map((f: any) => f.id)).toEqual(["counterparty", "amount", "date", "account", "cleared", "notes"]);
+	expect(r().pane[0].fields.map((f: any) => f.id)).toEqual(["counterparty", "amount", "flow", "date", "account", "cleared", "notes"]);
 	await event(T, "edit-split", { rowId: id, item: splits()[1].id });
-	// Amounts read as the account sees them.
-	expect(fields(dialogForm())).toMatchObject({ amount: "-4.00", memo: "A lamp" });
+	// Positive goes the way the account's money went: out, here.
+	expect(fields(dialogForm())).toMatchObject({ amount: usd(400), memo: "A lamp" });
 	await draft(T, "split-draft", "amount", "6");
 	await draft(T, "split-draft", "context", "Summer trip");
 	await event(T, "save-split-edit", { dialog: "split-edit" });
-	expect(r().cells.amount.text).toBe("−$18.99");
+	expect(r().cells.amount.text).toBe("-$18.99");
 	expect(card(r().pane, "Attribution").children[0].items.map((i: any) => [i.title, i.meta])).toEqual([
-		["Unclassified", "−$12.99"],
-		["Summer trip", "−$6.00"],
+		["Unclassified", "-$12.99"],
+		["Summer trip", "-$6.00"],
 	]);
 	// A transfer to another account in the same chart is a split too.
 	await event(T, "add-split", { rowId: id });
@@ -392,7 +409,7 @@ test("splits: Add split divides it, the account's amount takes it up; Edit and R
 	expect(splits().map((i: any) => i.title)).toContain("Financial account: Visa card");
 	expect(await event(T, "remove-split", { rowId: id, item: splits()[2].id })).toMatchObject({ records: [{ row: id, field: "Posting" }] });
 	await event(T, "remove-split", { rowId: id, item: splits()[1].id });
-	expect(r().cells).toMatchObject({ category: "Food: Groceries", amount: { text: "−$12.99" } });
+	expect(r().cells).toMatchObject({ counterparty: { sub: "Food: Groceries" }, amount: { text: "-$12.99" } });
 });
 
 test("attribution: Split off divides a category's portions; Edit sets one; Remove merges it back; each change is kept", async () => {
@@ -438,10 +455,10 @@ test("Transfer in one chart: one entry seen from either account, edited from its
 	const result = await event(T, "save-transfer", { dialog: "transfer-new" });
 	expect(result.error).toBeUndefined();
 	const out = row(T, "Transfer to Visa card");
-	expect(out.cells).toMatchObject({ amount: { text: "−$200.00" }, category: { text: "Transfer", tone: "muted" } });
+	expect(out.cells).toMatchObject({ amount: { text: "-$200.00" }, counterparty: { sub: "Transfer", icon: "arrow-left-right" } });
 	expect(out.facts).toMatchObject({ transfer: true });
 	expect(out.pane[0].id).toBe("transfer");
-	expect(fields(out.pane[0])).toEqual({ from: checking, to: visa, amount: "200.00", date: "2026-12-19", cleared: false, notes: "" });
+	expect(fields(out.pane[0])).toEqual({ from: checking, to: visa, amount: usd(20_000), date: "2026-12-19", cleared: false, notes: "" });
 	// Filtered to the card, the same entry reads from its side.
 	await host!.setView(T, PERSON, { filters: { account: [visa] } });
 	expect(row(T, "Transfer from Everyday checking").cells.amount.text).toBe("+$200.00");
@@ -535,7 +552,11 @@ test("obligations: New adds an invoice; settling from a transaction or the oblig
 	const made = await event(O, "save-obligation", { dialog: "obligation-new" });
 	expect(made.error).toBeUndefined();
 	const inv = () => row(O, "Bluefin Design Co · INV-1042");
-	expect(plain(inv())).toMatchObject({ direction: "Receivable", due: "Dec 24, 2026", outstanding: "$4,500.00", status: "Open" });
+	expect(plain(inv())).toMatchObject({ due: "Dec 24, 2026", outstanding: "$4,500.00", status: "Open" });
+	// Which way it goes and its chart are under its title; the due day says how soon.
+	expect(inv().cells.title.sub).toBe("Receivable · Northwind Studio Ltd");
+	expect(inv().cells.due.sub).toBe("In 5 days");
+	expect(inv().group[0]).toMatchObject({ id: "soon", label: "Due within a week", summary: { label: "Outstanding", value: "$4,500.00" } });
 	expect(made.navigations).toEqual([{ screen: OBLIGATIONS, select: inv().id }]);
 	// A first payment, settled from the transaction's drawer.
 	await event(T, "new-transaction", {});
@@ -588,7 +609,10 @@ test("obligations: a payment the wrong way is refused; overdue shows; Void rever
 	await draft(O, "obligation-draft", "due", "2026-12-10");
 	await event(O, "save-obligation", { dialog: "obligation-new" });
 	const bill = () => row(O, "Northside Garage");
-	expect(plain(bill())).toMatchObject({ direction: "Payable", status: "Overdue" });
+	expect(plain(bill())).toMatchObject({ status: "Overdue" });
+	expect(bill().cells.title.sub).toBe("Payable");
+	expect(bill().cells.due.sub).toBe("9 days overdue");
+	expect(bill().group[0]).toMatchObject({ id: "overdue", label: "Overdue" });
 	const salary = table(T).rows.find((r: any) => text(r.cells.counterparty) === "Acme Robotics Ltd");
 	await event(T, "settle-transaction", { rowId: salary.id });
 	// Money in can't pay what you owe: the dialog says nothing fits, and Save refuses it.
@@ -612,8 +636,10 @@ test("obligations: a payment the wrong way is refused; overdue shows; Void rever
 test("accounts group by chart with their balances and each chart's total; New account adds one with its opening entry", async () => {
 	await start(company);
 	expect(titles(A)).toEqual(["Everyday checking", "Visa card", "Studio current account"]);
-	expect(table(A).rows.map((r: any) => r.group[0].label)).toEqual(["Personal", "Personal", "Northwind Studio Ltd"]);
-	expect(plain(row(A, "Everyday checking"))).toMatchObject({ kind: "Checking", balance: "$3,987.01", cleared: "$4,000.00" });
+	expect(table(A).rows.map((r: any) => r.group[0].label)).toEqual(["Personal · USD", "Personal · USD", "Northwind Studio Ltd · USD"]);
+	expect(table(A).rows[0].group[0].summary).toEqual({ label: "Total", value: "$3,741.81", column: "balance" });
+	expect(plain(row(A, "Everyday checking"))).toMatchObject({ balance: "$3,987.01", cleared: "$4,000.00" });
+	expect(sub(row(A, "Everyday checking").cells.name)).toBe("Checking");
 	expect(tree(A).summary).toBe("3 financial accounts · Personal $3,741.81 · Northwind Studio Ltd $10,000.00");
 	await event(A, "new-account", {});
 	await draft(A, "account-draft", "name", "Rainy-day savings");
@@ -621,7 +647,7 @@ test("accounts group by chart with their balances and each chart's total; New ac
 	await draft(A, "account-draft", "opening", "500");
 	const made = await event(A, "save-account", { dialog: "account-new" });
 	expect(made.error).toBeUndefined();
-	expect(plain(row(A, "Rainy-day savings"))).toMatchObject({ kind: "Savings", balance: "$500.00" });
+	expect(plain(row(A, "Rainy-day savings"))).toMatchObject({ balance: "$500.00" });
 	// The opening balance is a balanced entry against the chart's Opening balances.
 	const opening = withMoney((m) => {
 		const a = m.accountNamed("Rainy-day savings")!;
@@ -690,53 +716,87 @@ test("counterparties list with their default category and use; New, the drawer a
 
 // ── Settings ──
 
-test("Settings: the currency form changes the currency, and refuses one that would change kept amounts", async () => {
-	await start();
-	expect((await event(S, "field", { form: "currency", field: "currency", value: "EUR" })).toasts[0].text).toBe("Amounts are in Euro (EUR) now");
-	await host!.close();
-	withMoney(books);
-	host = fakeHost(moneyPlugin({ file, now: () => ++clock, locale: () => "en-US" }), { services: { subjects: world() } });
-	await host.hello(CAPS);
-	await host.open(S);
-	expect((await event(S, "field", { form: "currency", field: "currency", value: "JPY" })).error).toContain("decimals");
-	expect(await event(S, "field", { form: "currency", field: "currency", value: "GBP" })).not.toHaveProperty("error");
+test("Settings: each chart of accounts has its currency, the person's for a new one, fixed once it has journal entries", async () => {
+	await start(books, { preferences: { region: "DE", currency: "EUR" } });
+	const personal = () => row(S, "Personal", "charts");
+	// The person's chart has entries: its currency stays, and the table says so.
+	expect(personal().cells.currency).toEqual({ text: "USD", sub: "US Dollar", marks: [{ icon: "lock", tooltip: "Fixed: it has journal entries or monetary obligations" }] });
+	await event(S, "edit-chart", { rowId: personal().id });
+	expect(tree(S).dialog.facts).toEqual({ locked: true });
+	expect(fields(dialogFormOf(S))).not.toHaveProperty("currency");
+	await event(S, "dialog-close", {});
+	expect((await agentEvent(S, "edit-chart", { rowId: personal().id })).error).toBeUndefined();
+	await agentEvent(S, "field", { form: "chart-draft", field: "currency", value: "EUR" });
+	expect((await agentEvent(S, "save-chart", { dialog: "chart" })).error).toBe("Personal has journal entries or monetary obligations in USD: its currency stays.");
+	// A new chart starts in the person's currency, and takes another until it is used.
+	await event(S, "new-chart", {});
+	expect(fields(dialogFormOf(S))).toMatchObject({ currency: "EUR" });
+	await draft(S, "chart-draft", "name", "Harbor rentals");
+	await draft(S, "chart-draft", "currency", "gbp");
+	expect((await event(S, "save-chart", { dialog: "chart" })).error).toBeUndefined();
+	const rentals = () => row(S, "Harbor rentals", "charts");
+	expect(rentals().cells.currency).toEqual({ text: "GBP", sub: "Pound Sterling" });
+	await event(S, "edit-chart", { rowId: rentals().id });
+	await draft(S, "chart-draft", "currency", "yen");
+	expect((await event(S, "save-chart", { dialog: "chart" })).records).toEqual([{ row: rentals().id, field: "Currency", from: "GBP", to: "JPY" }]);
+	await event(S, "edit-chart", { rowId: rentals().id });
+	expect((await draft(S, "chart-draft", "currency", "dollars")).error).toContain("isn't a currency ToolBelt knows");
+	await event(S, "dialog-close", {});
+	expect(tree(S).summary).toBe("2 charts of accounts in USD and JPY · 43 ledger accounts");
 });
 
-test("changing the currency writes every amount and date on every screen its way, and typed amounts are read its way", async () => {
-	await start(books);
+test("the person's region writes every amount and date on every screen; the currency gives its symbol; typed amounts are read their way", async () => {
+	await start(company);
 	const milk = () => row(T, "Greenleaf Market");
-	expect(plain(milk())).toMatchObject({ amount: "−$12.99", date: "Dec 10, 2026" });
-	await event(S, "field", { form: "currency", field: "currency", value: "EUR" });
-	await host!.idle();
-	// Every screen draws again in de-DE's format: amounts, the month groups, dates, drawers and summaries.
-	expect(plain(milk())).toMatchObject({ amount: "−12,99\u00a0€", date: "10 Dec 2026" });
-	expect(milk().group[0].label).toBe("December 2026");
-	expect(fields(milk().pane.find((n: any) => n.type === "form")).amount).toBe("-12,99");
-	expect(plain(row(A, "Everyday checking"))).toMatchObject({ balance: "3.987,01\u00a0€" });
-	expect(tree(A).summary).toBe("2 financial accounts · Personal 3.741,81\u00a0€");
-	expect(walk(tree(S)).find((n) => n.type === "form").fields[0].description).toBe("Euro: 2 decimals, written −1.234,56\u00a0€. Once amounts are kept, only a currency with as many decimals can take its place.");
+	expect(plain(milk())).toMatchObject({ amount: "-$12.99", date: "Dec 10, 2026" });
+	await host!.preferences({ region: "DE" });
+	// Every screen reads again in Germany's format: amounts, the month's net, dates and summaries.
+	expect(plain(milk())).toMatchObject({ amount: "-12,99\u00a0US$", date: "10 Dec 2026" });
+	expect(milk().group[0]).toMatchObject({ label: "December 2026", summary: { value: "-58,19\u00a0US$" } });
+	expect(plain(row(A, "Everyday checking"))).toMatchObject({ balance: "3.987,01\u00a0US$" });
+	expect(tree(A).summary).toBe("3 financial accounts · Personal 3.741,81\u00a0US$ · Northwind Studio Ltd 10.000,00\u00a0US$");
 	// Typed amounts are read with "," as the decimal mark and "." grouping.
 	const id = milk().id;
 	await event(T, "field", { form: "transaction", field: "amount", value: "1.234,5", rowId: id });
-	expect(plain(row(T, "Greenleaf Market")).amount).toBe("−1.234,50\u00a0€");
+	expect(plain(row(T, "Greenleaf Market")).amount).toBe("-1.234,50\u00a0US$");
 	await event(T, "field", { form: "transaction", field: "amount", value: "1,5", rowId: id });
 	expect(withMoney((m) => m.entry(Number(id))!.postings[0].amount)).toBe(-150);
-	expect((await event(T, "field", { form: "transaction", field: "amount", value: "1,234.56", rowId: id })).error).toContain('written as EUR amounts are ("1.234,56")');
-	// HUF (hu-HU): spaces group, "," is the decimal mark, dates read year first.
-	await event(S, "field", { form: "currency", field: "currency", value: "HUF" });
-	await host!.idle();
-	expect(plain(row(T, "Acme Robotics Ltd"))).toMatchObject({ amount: "+3000,00\u00a0Ft", date: "2026 Nov 25" });
-	expect(row(T, "Acme Robotics Ltd").group[0].label).toBe("2026 November");
+	// What Money writes itself (a record of a change) follows too.
+	await event(T, "add-split", { rowId: id });
+	await draft(T, "split-draft", "ledger", "Shopping");
+	await draft(T, "split-draft", "amount", "4");
+	expect((await event(T, "save-split", { dialog: "split-new" })).records).toEqual([{ row: id, field: "Posting", from: "—", to: "Shopping -4,00\u00a0US$" }]);
+	// And back.
+	await host!.preferences({ region: "US" });
+	expect(plain(row(T, "Greenleaf Market"))).toMatchObject({ amount: "-$5.50", date: "Dec 10, 2026" });
+});
+
+test("a chart in another currency: its amounts carry its symbol; money doesn't move between currencies yet", async () => {
+	await start((m) => company(m, "EUR"));
+	const { checking, studio } = ids();
+	expect(table(A).rows.map((r: any) => r.group[0].label)).toEqual(["Personal · USD", "Personal · USD", "Northwind Studio Ltd · EUR"]);
+	expect(plain(row(A, "Studio current account")).balance).toBe("€10,000.00");
+	expect(tree(A).summary).toBe("3 financial accounts · Personal $3,741.81 · Northwind Studio Ltd €10,000.00");
+	// A transfer between them says so before Save, and Save refuses it.
+	await event(T, "new-transfer", {});
+	await draft(T, "transfer-draft", "from", studio);
+	await draft(T, "transfer-draft", "to", checking);
+	expect(tree().dialog.description).toBe("Studio current account is in EUR, Everyday checking in USD: moving money between currencies comes later.");
+	await draft(T, "transfer-draft", "amount", "100");
+	expect(fields(dialogForm()).amount).toEqual({ minor: 10_000, currency: "EUR" });
+	expect((await event(T, "save-transfer", { dialog: "transfer-new" })).error).toBe("Moving money between currencies comes later: Studio current account is in EUR, Everyday checking in USD.");
+	await event(T, "dialog-close", {});
+	// A transaction on the studio's account is in euros; a money field in dollars is refused.
 	await event(T, "new-transaction", {});
-	expect(dialogForm().fields.find((f: any) => f.id === "amount").placeholder).toBe("45,20 (HUF)");
-	await draft(T, "transaction-draft", "amount", "12 500");
-	await draft(T, "transaction-draft", "counterparty", "Corner Shop");
-	await event(T, "save-transaction", { dialog: "transaction-new" });
-	expect(plain(row(T, "Corner Shop")).amount).toBe("−12\u00a0500,00\u00a0Ft");
-	// And back: USD as it was.
-	await event(S, "field", { form: "currency", field: "currency", value: "USD" });
-	await host!.idle();
-	expect(plain(row(T, "Corner Shop"))).toMatchObject({ amount: "−$12,500.00", date: "Dec 19, 2026" });
+	await draft(T, "transaction-draft", "account", studio);
+	expect(dialogForm().fields.find((f: any) => f.id === "amount").currency).toBe("EUR");
+	expect((await draft(T, "transaction-draft", "amount", usd(500))).error).toContain("Moving money between currencies comes later");
+	await draft(T, "transaction-draft", "amount", { minor: 4_200, currency: "EUR" });
+	await draft(T, "transaction-draft", "counterparty", "Bluefin Design Co");
+	expect((await event(T, "save-transaction", { dialog: "transaction-new" })).error).toBeUndefined();
+	expect(plain(row(T, "Bluefin Design Co")).amount).toBe("+€42.00");
+	// Across currencies the register's summary keeps each currency apart.
+	expect(tree().summary).toBe("4 journal entries · In $3,000.00 and €42.00 · Out -$58.19");
 });
 
 test("Settings: charts of accounts, with New (a business's categories), Edit, Move and Delete", async () => {
@@ -790,7 +850,7 @@ test("Settings: categories, grouped by chart and type, with New, Edit, Move and 
 	await event(S, "delete-used-ledger", { rowId: groceries.id });
 	await draft(S, "ledger-move", "to", "Shopping");
 	expect((await event(S, "confirm-delete-ledger", { dialog: "ledger-delete" })).error).toBeUndefined();
-	expect(table(T).rows.filter((r: any) => r.cells.category === "Shopping")).toHaveLength(2);
+	expect(table(T).rows.filter((r: any) => sub(r.cells.counterparty) === "Shopping")).toHaveLength(2);
 	// System and account ledger accounts are only renamed.
 	const uncategorized = row(S, "Uncategorized expenses", "ledgers");
 	expect(uncategorized.actions).toEqual(["edit-ledger"]);
@@ -811,7 +871,7 @@ test("World: the person's chart takes Me once; without World the screens keep th
 	await event(T, "field", { form: "transaction", field: "subject", value: "Honda Civic", rowId: id });
 	host!.close();
 	// World is gone: the name stays.
-	host = fakeHost(moneyPlugin({ file, now: () => ++clock, locale: () => "en-US" }), {});
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), {});
 	await host.hello(CAPS.filter((c) => c !== "services" && c !== "services.changes"));
 	await host.open(T);
 	const subjectField = () => table().rows[0].pane[0].fields.find((f: any) => f.id === "subject");
@@ -820,7 +880,7 @@ test("World: the person's chart takes Me once; without World the screens keep th
 	expect((await event(T, "field", { form: "transaction", field: "subject", value: "Summer trip", rowId: id })).error).toContain("World isn't connected");
 	host.close();
 	// World renames it and says so: Money asks again and remembers the new name.
-	host = fakeHost(moneyPlugin({ file, now: () => ++clock, locale: () => "en-US" }), { services: { subjects: world() } });
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), { services: { subjects: world() } });
 	await host.hello(CAPS);
 	await host.open(T);
 	await host.idle();
@@ -869,14 +929,20 @@ test("World's schedules: expected flows on Obligations, obligations once due, a 
 	await host!.idle();
 	// The books start on Nov 1: November's and December's rent are obligations, due and unpaid.
 	expect(table(O, "obligations").rows.map(plain)).toEqual([
-		{ title: "Jordan Lee · Rent, Nov 2026", context: "Harbor View lease", direction: "Receivable", due: "Nov 1, 2026", amount: "$2,000.00", outstanding: "$2,000.00", status: "Overdue" },
-		{ title: "Jordan Lee · Rent, Dec 2026", context: "Harbor View lease", direction: "Receivable", due: "Dec 1, 2026", amount: "$2,000.00", outstanding: "$2,000.00", status: "Overdue" },
+		{ title: "Jordan Lee · Rent, Nov 2026", due: "Nov 1, 2026", amount: "$2,000.00", outstanding: "$2,000.00", status: "Overdue" },
+		{ title: "Jordan Lee · Rent, Dec 2026", due: "Dec 1, 2026", amount: "$2,000.00", outstanding: "$2,000.00", status: "Overdue" },
 	]);
+	expect(table(O, "obligations").rows.map((r: any) => [sub(r.cells.title), sub(r.cells.due)])).toEqual([
+		["Receivable · Harbor View lease", "48 days overdue"],
+		["Receivable · Harbor View lease", "18 days overdue"],
+	]);
+	expect(tree(O).summary).toBe("2 monetary obligations · Overdue $4,000.00 · Receivable $4,000.00 · Expected in +$6,000.00");
 	expect(upcoming().rows.map(plain)).toEqual([
-		{ title: "Rent, Jan 2027: $2,000.00 from Jordan Lee & Priya Shah", context: "Harbor View lease", due: "Jan 1, 2027", amount: "+$2,000.00" },
-		{ title: "Rent, Feb 2027: $2,000.00 from Jordan Lee & Priya Shah", context: "Harbor View lease", due: "Feb 1, 2027", amount: "+$2,000.00" },
-		{ title: "Rent, Mar 2027: $2,000.00 from Jordan Lee & Priya Shah", context: "Harbor View lease", due: "Mar 1, 2027", amount: "+$2,000.00" },
+		{ title: "Rent, Jan 2027: $2,000.00 from Jordan Lee & Priya Shah", due: "Jan 1, 2027", amount: "+$2,000.00" },
+		{ title: "Rent, Feb 2027: $2,000.00 from Jordan Lee & Priya Shah", due: "Feb 1, 2027", amount: "+$2,000.00" },
+		{ title: "Rent, Mar 2027: $2,000.00 from Jordan Lee & Priya Shah", due: "Mar 1, 2027", amount: "+$2,000.00" },
 	]);
+	expect(upcoming().rows.map((r: any) => sub(r.cells.title))).toEqual(["Harbor View lease", "Harbor View lease", "Harbor View lease"]);
 	expect(withMoney((m) => m.counterpartyNamed("Jordan Lee")?.subject)).toBe("20");
 	// Jordan pays December's rent: the drawer suggests it, and Settle it settles it and attributes the payment.
 	await event(T, "new-transaction", {});
@@ -901,7 +967,7 @@ test("World's schedules: expected flows on Obligations, obligations once due, a 
 	expect(withMoney((m) => m.obligations().map((o) => o.amount))).toEqual([200_000, 200_000]);
 	// Without World, what was generated stays, as last seen.
 	host!.close();
-	host = fakeHost(moneyPlugin({ file, now: () => ++clock, locale: () => "en-US" }), {});
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), {});
 	await host.hello(CAPS.filter((c) => c !== "services" && c !== "services.changes"));
 	await host.open(O);
 	expect(upcoming().rows).toHaveLength(3);
@@ -909,7 +975,7 @@ test("World's schedules: expected flows on Obligations, obligations once due, a 
 	host.close();
 	// A new day with World: January's rent comes due, once; then World deletes the schedule, and the rest is void.
 	clock = Date.parse("2027-01-02T09:00:00");
-	host = fakeHost(moneyPlugin({ file, now: () => ++clock, locale: () => "en-US" }), { services: { subjects: world() } });
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), { services: { subjects: world() } });
 	await host.hello(CAPS);
 	await host.open(O);
 	await host.idle();
@@ -927,7 +993,7 @@ test("a schedule in another currency is named, not used; the Status filter's Upc
 	await start(books);
 	await host!.idle();
 	expect(upcoming()).toBeUndefined();
-	expect(walk(tree(O)).some((n) => n.type === "text" && n.text === "Not shown: Rent (Harbor View lease) is in another currency than USD.")).toBe(true);
+	expect(walk(tree(O)).filter((n) => n.type === "text" && n.text?.startsWith("Not shown")).map((n) => n.text)).toEqual(["Not shown: Rent (Harbor View lease) is in EUR, and Personal's books are in USD. Moving money between currencies comes later."]);
 	details = [leaseDetail()];
 	await host!.serviceChange("subjects", { all: true });
 	await host!.idle();
@@ -974,15 +1040,16 @@ test("attributions: spent and earned per subject or context, in a period, with t
 		spent: 3_299,
 		earned: 0,
 		portions: 2,
+		totals: [{ currency: "USD", decimals: 2, spent: 3_299, earned: 0, portions: 2 }],
 		lines: [
-			{ entry: Number(dec10), date: "2026-12-10", amount: -1_299, counterparty: "Greenleaf Market", account: "Food: Groceries", chart: "Personal", screen: "transactions", select: dec10 },
-			{ entry: Number(dec3), date: "2026-12-03", amount: -2_000, counterparty: "Greenleaf Market", account: "Food: Groceries", chart: "Personal", screen: "transactions", select: dec3 },
+			{ entry: Number(dec10), date: "2026-12-10", amount: -1_299, currency: "USD", decimals: 2, counterparty: "Greenleaf Market", account: "Food: Groceries", chart: "Personal", screen: "transactions", select: dec10 },
+			{ entry: Number(dec3), date: "2026-12-03", amount: -2_000, currency: "USD", decimals: 2, counterparty: "Greenleaf Market", account: "Food: Groceries", chart: "Personal", screen: "transactions", select: dec3 },
 		],
 	});
 	// The Summer trip is a context, not what anything was for.
 	expect(trip).toMatchObject({ spent: 0, earned: 0, portions: 0, lines: [] });
 	expect(studio).toMatchObject({ spent: 0, earned: 300_000, portions: 1, lines: [{ amount: 300_000, account: "Salary" }] });
-	expect(none).toEqual({ id: "99", currency: "USD", decimals: 2, spent: 0, earned: 0, portions: 0, lines: [] });
+	expect(none).toEqual({ id: "99", currency: "USD", decimals: 2, spent: 0, earned: 0, portions: 0, totals: [], lines: [] });
 	expect((await about({ ids: ["4"], as: "context" }))[0]).toMatchObject({ spent: 2_000, portions: 1, lines: [{ select: dec3 }] });
 	expect((await about({ ids: ["2"], from: "2026-12-05", to: "2026-12-31" }))[0]).toMatchObject({ spent: 1_299, portions: 1 });
 	expect((await about({ ids: ["2"], lines: 1 }))[0].lines).toHaveLength(1);
@@ -1017,7 +1084,7 @@ test("attributions: a committed change tells consumers which subjects and contex
 	expect(host!.serviceNotifies.at(-1)).toEqual({ service: "attributions", ids: ["5"] });
 	// Without services.changes, nothing is sent.
 	host!.close();
-	host = fakeHost(moneyPlugin({ file, now: () => ++clock, locale: () => "en-US" }), { services: { subjects: world() } });
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), { services: { subjects: world() } });
 	await host.hello(CAPS.filter((c) => c !== "services.changes"));
 	await host.open(T);
 	await event(T, "delete-transaction", { rowId: dec3 });
@@ -1091,7 +1158,9 @@ test("obligations: an occurrence's status by its key, settled succeeded, void ca
 // ── Sandbox, hosts and the map ──
 
 test("a sandboxed profile starts with the fictional sample once; receipts only say what they'd open", async () => {
-	await start(undefined, { sandbox: true });
+	// The sample is in US dollars, whatever the person's currency.
+	await start(undefined, { sandbox: true, preferences: { region: "DE", currency: "EUR" } });
+	expect(withMoney((m) => m.charts().map((c) => c.currency))).toEqual(["USD", "USD"]);
 	expect(table(A).rows).toHaveLength(SAMPLE_ACCOUNTS.filter((a) => !a.archived).length);
 	expect(table(C).rows).toHaveLength(SAMPLE_COUNTERPARTIES.length);
 	expect(table(T).rows).toHaveLength(SAMPLE_TRANSACTIONS.length + SAMPLE_TRANSFERS.length);
@@ -1104,7 +1173,7 @@ test("a sandboxed profile starts with the fictional sample once; receipts only s
 	expect(opened).toEqual([]);
 	expect(host!.messages.some((x: any) => x.type === "toast" && x.text.startsWith("Sandbox: Money would open"))).toBe(true);
 	host!.close();
-	host = fakeHost(moneyPlugin({ file, now: () => ++clock, locale: () => "en-US" }), { sandbox: true });
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), { sandbox: true });
 	await host.hello(CAPS);
 	await host.open(T);
 	expect(table(T).rows).toHaveLength(SAMPLE_TRANSACTIONS.length + SAMPLE_TRANSFERS.length);
@@ -1130,7 +1199,7 @@ test("the map: openers are view, Saves write, deletes are destructive, documents
 	}
 	for (const id of ["open-transaction", "open-obligation"]) expect(actions[id].agent).toBe(false);
 	const forms = ui.declarations.forms as Record<string, { effect: string }>;
-	for (const id of ["transaction", "transfer", "account", "counterparty", "obligation", "currency"]) expect(forms[id].effect).toBe("write");
+	for (const id of ["transaction", "transfer", "account", "counterparty", "obligation"]) expect(forms[id].effect).toBe("write");
 	for (const id of Object.keys(forms).filter((f) => f.endsWith("-draft") || f === "ledger-move")) expect(forms[id].effect).toBe("view");
 });
 
@@ -1148,5 +1217,5 @@ test("the vocabularies name accounts, charts, categories (with their groups), sp
 	expect(v["world-things"].map((e) => e.label)).toEqual(expect.arrayContaining(["Me", "Honda Civic"]));
 	expect(v["world-contexts"].map((e) => e.label)).toEqual(expect.arrayContaining(["Car lease", "Summer trip"]));
 	expect(v["world-arrangements"].map((e) => e.label)).toEqual(["Car lease"]);
-	expect(v.currencies[0]).toEqual({ id: "USD", label: "USD · US dollar" });
+	expect(v.currencies).toContainEqual({ id: "USD", label: "USD · US Dollar" });
 });

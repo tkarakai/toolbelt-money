@@ -1,165 +1,127 @@
-// Money's rules over a real store: currency and amounts; charts and their ledger accounts;
-// financial accounts with opening entries and balances; journal entries that balance in every
-// chart, seen on the register as transactions with splits and transfers (across charts too);
-// attribution; counterparties; documents; obligations with settlements and adjustments.
+// Money's rules over a real store: amounts and dates in the person's region; charts and their
+// ledger accounts, each chart in its own currency; financial accounts with opening entries and
+// balances; journal entries that balance in every chart, seen on the register as transactions
+// with splits and transfers (across charts too); attribution; counterparties; documents;
+// obligations with settlements and adjustments.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { CURRENCY_LOCALES } from "../src/currency";
-import { amountText, checkPath, CURRENCIES, currencyOf, DEFAULT_CATEGORIES, dateWords, defaultCurrency, money, Money, monthWords, parseAmount, periodWords, rescale, unclassified, type Entry } from "../src/model";
-import { Invalid, Store } from "../src/store";
+import { BETWEEN_CURRENCIES, checkPath, currencies, currency, DEFAULT_CATEGORIES, DEFAULT_PREFERENCES, dateText, dayWords, Money, moneyText, monthWords, periodWords, rescale, unclassified, type Entry, type Preferences } from "../src/model";
+import { Store } from "../src/store";
 
 let dir: string;
 let m: Money;
 let clock = Date.parse("2026-12-19T12:00:00");
+let prefs: Preferences = DEFAULT_PREFERENCES;
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "money-model-"));
 	clock = Date.parse("2026-12-19T12:00:00");
-	m = new Money(new Store(join(dir, "money.sqlite")), () => clock, () => dir, () => "en-US");
+	prefs = DEFAULT_PREFERENCES;
+	m = new Money(new Store(join(dir, "money.sqlite")), () => clock, () => dir, () => prefs);
 });
 afterEach(() => {
 	m.store.close();
 	rmSync(dir, { recursive: true, force: true });
 });
 
-const USD = currencyOf("USD")!;
-const cents = (v: unknown) => parseAmount(v, USD);
 const personal = () => m.charts()[0].id;
 const checking = () => m.addAccount({ name: "Everyday checking", opened: "2026-11-01", opening: 100_000 });
 const category = (label: string) => m.categoryNamed(label)!.id;
 /** An entry's postings as [ledger name, amount]. */
 const lines = (e: Entry | undefined) => m.entry(e!.id)!.postings.map((p) => [m.ledger(p.ledger)!.name, p.amount]);
+const GERMANY: Preferences = { ...DEFAULT_PREFERENCES, region: "DE", currency: "EUR" };
 
-// ── currency and amounts ──
+// ── amounts, dates and currencies ──
 
-test("amounts are read as people write them in the currency's format, in minor units with the sign they were written with", () => {
-	// en-US (USD): "." is the decimal mark, "," groups.
-	expect(cents("45.20")).toEqual({ minor: 4520, sign: 0 });
-	expect(cents("-45.2")).toEqual({ minor: 4520, sign: -1 });
-	expect(cents("+20")).toEqual({ minor: 2000, sign: 1 });
-	expect(cents("1,234.56")).toEqual({ minor: 123456, sign: 0 });
-	expect(cents("1 234.56")).toEqual({ minor: 123456, sign: 0 });
-	expect(cents("1'234.56")).toEqual({ minor: 123456, sign: 0 });
-	expect(cents("(12.50)")).toEqual({ minor: 1250, sign: -1 });
-	expect(cents("$12")).toEqual({ minor: 1200, sign: 0 });
-	expect(cents("-$1,000")).toEqual({ minor: 100000, sign: -1 });
-	expect(cents("−$1,000")).toEqual({ minor: 100000, sign: -1 });
-	expect(cents("12.50 USD")).toEqual({ minor: 1250, sign: 0 });
-	expect(cents("1,234")).toEqual({ minor: 123400, sign: 0 });
-	expect(cents("1,234,567")).toEqual({ minor: 123456700, sign: 0 });
-	expect(cents(".5")).toEqual({ minor: 50, sign: 0 });
-	expect(cents(-3.5)).toEqual({ minor: 350, sign: -1 });
-	// A single comma that can't group is another locale's decimal mark.
-	expect(cents("1,5")).toEqual({ minor: 150, sign: 0 });
-	for (const bad of ["", "abc", "12.3456", "1,23,4", "--5", "(-5)", "12.3.4", "1e5", "1.234,56"]) expect(() => cents(bad)).toThrow(Invalid);
-	expect(() => cents("1.234,56")).toThrow('written as USD amounts are ("1,234.56")');
-	expect(() => cents("12.3456")).toThrow("at most 2 decimals");
-	expect(() => cents("12.345")).toThrow("at most 2 decimals");
-	expect(() => cents("9999999999999999")).toThrow("too large");
-	// Whole units and three decimals keep "." and "," as their locales do.
-	expect(parseAmount("1,500", currencyOf("JPY")!)).toEqual({ minor: 1500, sign: 0 });
-	expect(() => parseAmount("12.5", currencyOf("JPY")!)).toThrow("whole number in JPY");
-	expect(parseAmount("1.250", currencyOf("KWD")!)).toEqual({ minor: 1250, sign: 0 });
-	expect(parseAmount("1,250", currencyOf("KWD")!)).toEqual({ minor: 1250000, sign: 0 });
+test("amounts are written the way the person's region writes numbers; the currency gives only its symbol and decimals", () => {
+	expect(moneyText(-123456, "USD", DEFAULT_PREFERENCES)).toBe("-$1,234.56");
+	expect(moneyText(2000, "USD", DEFAULT_PREFERENCES, true)).toBe("+$20.00");
+	expect(moneyText(0, "USD", DEFAULT_PREFERENCES, true)).toBe("$0.00");
+	expect(moneyText(123456, "EUR", DEFAULT_PREFERENCES)).toBe("€1,234.56");
+	expect(moneyText(-123456, "EUR", GERMANY)).toBe("-1.234,56\u00a0€");
+	expect(moneyText(1200, "JPY", DEFAULT_PREFERENCES)).toBe("¥1,200");
+	expect(moneyText(5, "KWD", DEFAULT_PREFERENCES)).toBe("KWD\u00a00.005");
 });
 
-test("with EUR (de-DE) and BRL (pt-BR) \",\" is the decimal mark and \".\" groups", () => {
-	const EUR = currencyOf("EUR")!;
-	const eur = (v: string) => parseAmount(v, EUR);
-	expect(eur("1.234,56")).toEqual({ minor: 123456, sign: 0 });
-	expect(eur("1,5")).toEqual({ minor: 150, sign: 0 });
-	expect(eur("-12,30 €")).toEqual({ minor: 1230, sign: -1 });
-	expect(eur("€ 9,99")).toEqual({ minor: 999, sign: 0 });
-	expect(eur("1.234")).toEqual({ minor: 123400, sign: 0 });
-	expect(eur("1.234.567")).toEqual({ minor: 123456700, sign: 0 });
-	expect(eur("1 234,56")).toEqual({ minor: 123456, sign: 0 });
-	// A single "." that can't group is read as the decimal mark: a plain number works too.
-	expect(eur("12.50")).toEqual({ minor: 1250, sign: 0 });
-	expect(eur("1234.5")).toEqual({ minor: 123450, sign: 0 });
-	expect(() => eur("1,234.56")).toThrow('written as EUR amounts are ("1.234,56")');
-	expect(() => eur("1,234")).toThrow("at most 2 decimals");
-	expect(() => eur("1,2,3")).toThrow(Invalid);
-	expect(parseAmount("R$ 1.234,56", currencyOf("BRL")!)).toEqual({ minor: 123456, sign: 0 });
+test("dates are written in the person's region's order; kept text (a schedule's reference) has one form", () => {
+	expect(dateText("2027-03-03", DEFAULT_PREFERENCES)).toBe("Mar 3, 2027");
+	expect(dateText("2027-03-03", GERMANY)).toBe("3 Mar 2027");
+	expect(monthWords("2026-12-01")).toBe("December 2026");
+	expect(periodWords("2027-01-01")).toBe("Jan 2027");
+	expect(dayWords("2027-01-05")).toBe("Jan 5, 2027");
 });
 
-test("with HUF (hu-HU) and SEK (sv-SE) spaces group and \",\" is the decimal mark; CHF (de-CH) groups with apostrophes; INR groups the Indian way", () => {
-	const HUF = currencyOf("HUF")!;
-	expect(parseAmount("1 234,56 Ft", HUF)).toEqual({ minor: 123456, sign: 0 });
-	expect(parseAmount("1\u00a0234,5", HUF)).toEqual({ minor: 123450, sign: 0 });
-	expect(parseAmount("12 500", HUF)).toEqual({ minor: 1250000, sign: 0 });
-	expect(parseAmount("1.234,56", HUF)).toEqual({ minor: 123456, sign: 0 });
-	expect(parseAmount("−1 234,56 kr", currencyOf("SEK")!)).toEqual({ minor: 123456, sign: -1 });
-	expect(parseAmount("CHF 1'234.50", currencyOf("CHF")!)).toEqual({ minor: 123450, sign: 0 });
-	expect(parseAmount("1’234.50", currencyOf("CHF")!)).toEqual({ minor: 123450, sign: 0 });
-	expect(parseAmount("₹12,34,567.89", currencyOf("INR")!)).toEqual({ minor: 123456789, sign: 0 });
+test("currencies come from ToolBelt's list, by ISO code in any case", () => {
+	expect(currency(" usd ")).toEqual({ code: "USD", name: "US Dollar", decimals: 2 });
+	expect(currency("JPY")!.decimals).toBe(0);
+	expect(currency("dollars")).toBeUndefined();
+	expect(currencies().length).toBeGreaterThan(100);
+	expect(currencies().map((c) => c.code)).toEqual([...currencies().map((c) => c.code)].sort());
 });
 
-test("amounts show in the currency's locale, with a real minus sign and a plus for money in; fields show them for editing, and read back", () => {
-	expect(money(-123456, USD)).toBe("−$1,234.56");
-	expect(money(2000, USD, true)).toBe("+$20.00");
-	expect(money(0, USD, true)).toBe("$0.00");
-	expect(amountText(-123456, USD)).toBe("-1,234.56");
-	const EUR = currencyOf("EUR")!;
-	expect(money(-123456, EUR)).toBe("−1.234,56\u00a0€");
-	expect(money(2000, EUR, true)).toBe("+20,00\u00a0€");
-	expect(amountText(123456, EUR)).toBe("1.234,56");
-	const HUF = currencyOf("HUF")!;
-	expect(money(123456, HUF)).toBe("1234,56\u00a0Ft");
-	expect(money(12_345_678, HUF)).toBe("123\u00a0456,78\u00a0Ft");
-	expect(amountText(-12_345_678, HUF)).toBe("-123\u00a0456,78");
-	expect(money(-123456, currencyOf("GBP")!)).toBe("−£1,234.56");
-	expect(money(123450, currencyOf("CHF")!)).toBe("CHF\u00a01'234.50");
-	expect(money(1200, currencyOf("JPY")!)).toBe("￥1,200");
-	expect(money(123456789, currencyOf("INR")!)).toBe("₹12,34,567.89");
-	expect(money(-123450, currencyOf("AED")!)).toBe("−AED\u00a01,234.50");
-	expect(amountText(5, currencyOf("KWD")!)).toBe("0.005");
-	// What a field shows reads back as the same amount, in every listed currency.
-	for (const c of CURRENCIES) for (const minor of [0, 5, 123_456, -98_765_432]) expect(parseAmount(amountText(minor, c), c)).toEqual({ minor: Math.abs(minor), sign: minor < 0 ? -1 : 0 });
+// ── each chart's currency ──
+
+test("the person's chart and new charts start in the person's currency; any can be given; an unknown code is refused", () => {
+	expect(m.chart(personal())!.currency).toBe("USD");
+	prefs = GERMANY;
+	expect(m.addChart({ name: "Studio" }).currency).toBe("EUR");
+	expect(m.addChart({ name: "Rentals", currency: "gbp" }).currency).toBe("GBP");
+	expect(() => m.addChart({ name: "Gold", currency: "dollars" })).toThrow("isn't a currency ToolBelt knows");
+	// A currency ToolBelt doesn't list as the person's falls back to US dollars.
+	prefs = { ...DEFAULT_PREFERENCES, currency: "XXX" };
+	expect(m.defaultCurrency()).toBe("USD");
 });
 
-test("every listed currency has its locale; one currency.ts doesn't know takes the Mac's", () => {
-	for (const c of CURRENCIES) expect(CURRENCY_LOCALES[c.code]).toBe(c.locale);
-	expect(currencyOf("XAU", "hu-HU")!.locale).toBe("hu-HU");
-	expect(currencyOf("XAU", "en_GB")!.locale).toBe("en-GB");
-	expect(currencyOf("usd", "hu-HU")!.locale).toBe("en-US");
-});
-
-test("dates are written in English in the order the currency's region writes them, on the Gregorian calendar", () => {
-	expect(dateWords("2027-03-03", USD)).toBe("Mar 3, 2027");
-	expect(dateWords("2027-03-03", currencyOf("GBP")!)).toBe("3 Mar 2027");
-	expect(dateWords("2027-03-03", currencyOf("EUR")!)).toBe("3 Mar 2027");
-	expect(dateWords("2027-03-03", currencyOf("HUF")!)).toBe("2027 Mar 3");
-	expect(dateWords("2027-03-03", currencyOf("JPY")!)).toBe("2027 Mar 3");
-	expect(dateWords("2027-09-30", currencyOf("CAD")!)).toBe("Sep 30, 2027");
-	expect(dateWords("2027-03-03", currencyOf("THB")!)).toBe("3 Mar 2027");
-	expect(dateWords("2027-03-03", currencyOf("SAR")!)).toMatch(/^(3 Mar 2027|Mar 3, 2027|2027 Mar 3)$/);
-	expect(monthWords("2026-12-01", USD)).toBe("December 2026");
-	expect(monthWords("2026-12-01", currencyOf("HUF")!)).toBe("2026 December");
-	expect(periodWords("2027-01-01", currencyOf("EUR")!)).toBe("Jan 2027");
-	// Kept text (a schedule's reference) has one form.
-	expect(periodWords("2027-01-01", undefined)).toBe("Jan 2027");
-});
-
-test("the currency starts as the locale's region's, once; any ISO code can be set, but not one that changes kept amounts", () => {
-	expect(defaultCurrency("en-GB")).toBe("GBP");
-	expect(defaultCurrency("de-AT")).toBe("EUR");
-	expect(defaultCurrency("hu")).toBe("HUF");
-	expect(defaultCurrency("xx")).toBe("USD");
-	expect(m.currency().code).toBe("USD");
-	expect(m.setCurrency("eur").after.code).toBe("EUR");
-	expect(m.setCurrency("XAU").after.code).toBe("XAU");
-	expect(() => m.setCurrency("dollars")).toThrow("isn't a currency code");
-	m.setCurrency("EUR");
-	// No amounts yet: any currency.
-	expect(m.setCurrency("JPY").after.digits).toBe(0);
-	m.setCurrency("EUR");
+test("a chart's currency can change until it has journal entries or monetary obligations; then it stays", () => {
+	const studio = m.addChart({ name: "Studio", currency: "EUR" });
+	m.changeChart(studio.id, { currency: "JPY" });
+	expect(m.chart(studio.id)!.currency).toBe("JPY");
+	expect(m.currencyFixed(studio.id)).toBe(false);
+	// An account with no opening balance doesn't fix it.
+	const till = m.addAccount({ name: "Studio till", chart: studio.id, opened: "2026-12-01" });
+	m.changeChart(studio.id, { currency: "EUR" });
+	expect(m.chart(studio.id)!.currency).toBe("EUR");
+	m.addTransaction({ account: till.id, amount: -1_250, date: "2026-12-02" });
+	expect(m.currencyFixed(studio.id)).toBe(true);
+	expect(() => m.changeChart(studio.id, { currency: "USD" })).toThrow("Studio has journal entries or monetary obligations in EUR: its currency stays.");
+	// The same currency again is no change.
+	m.changeChart(studio.id, { currency: "eur" });
+	expect(m.chart(studio.id)!.currency).toBe("EUR");
+	// An opening balance is an entry.
 	checking();
-	expect(() => m.setCurrency("JPY")).toThrow("amounts kept in EUR would change");
-	expect(m.setCurrency("CAD").after.code).toBe("CAD");
-	expect(m.store.meta("currency")).toBe("CAD");
+	expect(() => m.changeChart(personal(), { currency: "EUR" })).toThrow("its currency stays");
 });
 
+test("messages write each chart's amounts in its currency", () => {
+	const studio = m.addChart({ name: "Studio", currency: "EUR" });
+	expect(m.moneyIn(studio.id, 123456)).toBe("€1,234.56");
+	expect(m.moneyIn(personal(), 2000, true)).toBe("+$20.00");
+	prefs = GERMANY;
+	expect(m.moneyIn(studio.id, 123456)).toBe("1.234,56\u00a0€");
+	expect(m.day("2027-03-03")).toBe("3 Mar 2027");
+});
+
+test("money moves only within one currency: a transfer, an entry or a moved account across currencies is refused", () => {
+	const a = checking();
+	const studio = m.addChart({ name: "Studio", currency: "EUR" });
+	const till = m.addAccount({ name: "Studio till", chart: studio.id, opened: "2026-12-01", opening: 5_000 });
+	expect(() => m.addTransfer({ from: a.id, to: till.id, amount: 1_000, date: "2026-12-03" })).toThrow(`${BETWEEN_CURRENCIES}: Everyday checking is in USD, Studio till in EUR.`);
+	// Same currency across charts still works.
+	const rentals = m.addChart({ name: "Rentals", currency: "USD" });
+	const deposit = m.addAccount({ name: "Rent deposits", chart: rentals.id, opened: "2026-12-01" });
+	const t = m.addTransfer({ from: a.id, to: deposit.id, amount: 1_000, date: "2026-12-03" });
+	expect(() => m.changeTransfer(t.id, { to: till.id })).toThrow(BETWEEN_CURRENCIES);
+	// Postings straight across currencies.
+	const groceries = category("Groceries");
+	const studioCash = m.account(till.id)!.ledger;
+	expect(() => m.addEntry({ date: "2026-12-04", postings: [{ ledger: groceries, amount: 1_000 }, { ledger: studioCash, amount: -1_000 }] })).toThrow(`${BETWEEN_CURRENCIES}: its postings are in USD and EUR`);
+	// An account with an opening balance can't move to a chart in another currency.
+	expect(() => m.changeAccount(till.id, { chart: personal() })).toThrow(BETWEEN_CURRENCIES);
+	const spare = m.addAccount({ name: "Spare wallet", opened: "2026-12-01" });
+	m.changeAccount(spare.id, { chart: studio.id });
+	expect(m.account(spare.id)!.chart).toBe(studio.id);
+});
 
 // ── charts and ledger accounts ──
 

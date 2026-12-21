@@ -53,7 +53,7 @@ let m: Money;
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "money-schedules-"));
 	clock = Date.parse("2026-12-20T12:00:00");
-	m = new Money(new Store(join(dir, "money.sqlite")), () => clock, () => dir, () => "de-DE");
+	m = new Money(new Store(join(dir, "money.sqlite")), () => clock, () => dir);
 });
 afterEach(() => {
 	m.store.close();
