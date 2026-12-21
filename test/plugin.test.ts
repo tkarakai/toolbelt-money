@@ -1025,6 +1025,69 @@ test("attributions: a committed change tells consumers which subjects and contex
 	expect(host.serviceNotifies).toEqual([]);
 });
 
+// ── The obligations service ──
+
+const status = async (keys: string[]) => {
+	const answer = await host!.call("obligations", "status", { keys }, WORLD_CALLER);
+	if (!answer.ok) throw new Error(answer.error.code);
+	return (answer.data as { items: any[] }).items;
+};
+
+test("obligations: an occurrence's status by its key, settled succeeded, void canceled, an expected flow open with its predicted amount, unknown keys left out", async () => {
+	subjects = [...WORLD, ...LEASE_THINGS];
+	details = [leaseDetail()];
+	await start(books);
+	await host!.idle();
+	const [nov, dec] = withMoney((m) => m.obligations().map((o) => String(o.id)));
+	const jan = withMoney((m) => String(m.upcoming()[0].id));
+	expect(await status(["world:100:2026-12-01", "world:100:2027-01-01", "world:100:2026-10-01", "world:999:2027-01-01"])).toEqual([
+		{ key: "world:100:2026-12-01", status: { state: "open", reason: "Not paid yet" }, amount: 200_000, outstanding: 200_000, currency: "USD", decimals: 2, due: "2026-12-01", estimate: false, screen: "obligations", select: dec },
+		{ key: "world:100:2027-01-01", status: { state: "open", reason: "Expected, not due yet" }, amount: 200_000, outstanding: 200_000, currency: "USD", decimals: 2, due: "2027-01-01", estimate: false, screen: "obligations", select: jan },
+	]);
+	await settle();
+	host!.serviceNotifies.length = 0;
+	// Part of December's rent is paid: still open, with what's outstanding; the signal names its key.
+	await event(T, "new-transaction", {});
+	await draft(T, "transaction-draft", "counterparty", "Jordan Lee");
+	await draft(T, "transaction-draft", "amount", "+500");
+	await draft(T, "transaction-draft", "date", "2026-12-02");
+	await event(T, "save-transaction", { dialog: "transaction-new" });
+	await event(O, "settle-obligation", { rowId: dec });
+	await draft(O, "settle-obligation-draft", "posting", dialogFormOf(O).fields.find((f: any) => f.id === "posting").options.find((o: any) => o.label.includes("$500.00")).value);
+	expect((await event(O, "save-settle-obligation", { dialog: "settle-obligation" })).error).toBeUndefined();
+	await settle();
+	expect(host!.serviceNotifies.filter((n) => n.service === "obligations")).toEqual([{ service: "obligations", ids: ["world:100:2026-12-01"] }]);
+	expect((await status(["world:100:2026-12-01"]))[0]).toMatchObject({ status: { state: "open", reason: "$500.00 paid, $1,500.00 outstanding" }, outstanding: 150_000 });
+	// The rest is paid on Dec 5: succeeded since then.
+	await event(T, "new-transaction", {});
+	await draft(T, "transaction-draft", "counterparty", "Priya Shah");
+	await draft(T, "transaction-draft", "amount", "+1500");
+	await draft(T, "transaction-draft", "date", "2026-12-05");
+	await event(T, "save-transaction", { dialog: "transaction-new" });
+	await event(O, "settle-obligation", { rowId: dec });
+	const postings = dialogFormOf(O).fields.find((f: any) => f.id === "posting").options;
+	await draft(O, "settle-obligation-draft", "posting", postings.find((o: any) => o.label.includes("$1,500.00")).value);
+	expect((await event(O, "save-settle-obligation", { dialog: "settle-obligation" })).error).toBeUndefined();
+	await settle();
+	expect((await status(["world:100:2026-12-01"]))[0]).toMatchObject({ status: { state: "succeeded", reason: "Paid on Dec 5, 2026", since: "2026-12-05" }, outstanding: 0, settledOn: "2026-12-05" });
+	expect(host!.serviceNotifies.at(-1)).toEqual({ service: "obligations", ids: ["world:100:2026-12-01"] });
+	// November's is voided: canceled.
+	await event(O, "void", { rowId: nov });
+	await settle();
+	expect((await status(["world:100:2026-11-01"]))[0]).toMatchObject({ status: { state: "canceled", reason: "Voided in Money" }, outstanding: 0 });
+	expect(host!.serviceNotifies.at(-1)).toEqual({ service: "obligations", ids: ["world:100:2026-11-01"] });
+	// World stops scheduling the rent: the expected flows still to come are canceled.
+	details = [leaseDetail(null)];
+	await host!.serviceChange("subjects", { ids: ["50"] });
+	await host!.idle();
+	await settle();
+	expect((await status(["world:100:2027-01-01"]))[0].status).toEqual({ state: "canceled", reason: "No longer scheduled" });
+	expect(host!.serviceNotifies.at(-1)).toEqual({ service: "obligations", ids: ["world:100:2027-01-01", "world:100:2027-02-01", "world:100:2027-03-01"] });
+	for (const bad of [{}, { keys: [] }, { keys: [1] }, { keys: Array.from({ length: 201 }, (_, i) => `k${i}`) }, null])
+		expect(await host!.call("obligations", "status", bad, WORLD_CALLER)).toMatchObject({ ok: false, error: { code: "invalid" } });
+	expect(await host!.forget("obligations", WORLD_CALLER.caller)).toMatchObject({ ok: true });
+});
+
 // ── Sandbox, hosts and the map ──
 
 test("a sandboxed profile starts with the fictional sample once; receipts only say what they'd open", async () => {

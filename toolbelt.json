@@ -45,6 +45,12 @@
         "api": "1.0.0",
         "title": "What money went to",
         "description": "For your people, things, arrangements and events in World: what Money's books say was spent on and earned from each, with the latest journal entries. Plugins you allow read these totals; they can't change your books."
+      },
+      {
+        "id": "obligations",
+        "api": "1.0.0",
+        "title": "Whether payments are made",
+        "description": "For World's schedules (rent, premiums): whether each payment due is paid, how much is still outstanding and when it was settled. Plugins you allow read this; they can't change your books."
       }
     ],
     "uses": [

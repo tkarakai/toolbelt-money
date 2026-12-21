@@ -20,6 +20,7 @@ on one Mac, in one currency: no bank connections, no accounts and no sharing.
 | `src/currency.ts` | The currencies (`CURRENCIES`, with each one's decimals and conventional locale), the region's currency, and the rules that write and read amounts and dates by a locale. One file shared with World, byte for byte (see "Format"). |
 | `src/world.ts` | World's `subjects` service as Money uses it: the catalog, names last seen, suggestions, arrangements in detail. |
 | `src/attributions.ts` | The `attributions` service Money provides: its params, answers and the fingerprints its change signals compare. |
+| `src/obligations.ts` | The `obligations` service Money provides: whether each schedule occurrence is paid, as a record facet status, and the fingerprints its change signals compare. |
 | `src/schedules.ts` | World's commitment schedules read into occurrences for each chart: roles on a day, shares, segments, keys. |
 | `src/store.ts` | The SQLite database: records and their revisions (World's store), and World's names last seen. |
 | `src/sample.ts` | The fictional data a sandboxed profile starts with. |
@@ -399,6 +400,60 @@ such as marking a posting cleared, says nothing. Changes made by reverting from 
 writes too and are told the same way. Hosts without `services.changes` get no signals; consumers
 ask again when they show a drawer.
 
+## The obligations service
+
+Money provides `obligations` (API 1.0.0, in `services.provides`; capability `services`, with
+`services.changes` for its signals): for World's schedule occurrences, whether the money is paid.
+World coordinates reminders and what is to be done about each occurrence; Money answers only "is
+it paid?". It reads and keeps nothing for a caller (`forget` has nothing to delete) and answers
+every allowed caller alike. `src/obligations.ts` holds it; `services` in `src/plugin.ts` wires it.
+
+**`status { keys }`**: 1 to 200 occurrence keys (`KEYS_LIMIT`; non-empty text, at most 200
+characters each), in Money's format `world:<termId>:<YYYY-MM-DD>` (`occurrenceKey` in
+`src/schedules.ts`: World's commitment-schedule term id and the occurrence's date). Repeats are
+answered once. Answer: `{ items }`, one per key Money keeps, in the order asked; **keys Money has
+nothing for are left out** (never scheduled for any chart, outside the books' start and the
+horizon, in another currency, or an incurred obligation the person deleted).
+
+| Field | Meaning |
+| --- | --- |
+| `key` | The key asked. |
+| `status` | The SDK's `RecordStatusFacet` `{ state, reason?, since? }` (below). |
+| `amount` | The obligation's original amount, or an expected flow's predicted amount, in minor units; `null` for a variable schedule without an estimate. |
+| `outstanding` | What's still owed: amount plus adjustments less settlements; 0 once void; an expected flow's predicted amount (null without one). |
+| `currency`, `decimals` | The home currency's code and its minor unit's decimals, as `attributions` gives them. |
+| `due` | The day it's due (`YYYY-MM-DD`). |
+| `settledOn` | Once succeeded by settlements: the day of the last settling journal entry. |
+| `estimate` | The amount is a variable schedule's estimate. |
+| `screen`, `select` | `"obligations"` and the obligation's (or expected flow's) id as text: `ctx.navigate(screen, { plugin: "money", select })` opens it in Money. |
+
+**Status.** From Money's derived obligation status:
+
+| Money | `status.state` | `reason` |
+| --- | --- | --- |
+| Settled (nothing outstanding) | `succeeded`, `since` the last settlement's day | "Paid on Dec 5, 2026" ("Nothing outstanding" when adjustments alone cleared it) |
+| Void | `canceled` | "Voided in Money" |
+| Open, overdue | `open` | "Not paid yet" |
+| Partly settled | `open` | "$500.00 paid, $1,500.00 outstanding" |
+| An expected flow not yet incurred | `open` | "Expected, not due yet" |
+| An expected flow World no longer schedules (void) | `canceled` | "No longer scheduled" |
+
+Overdue isn't a state: a consumer derives it from `due`. Money has no write-off, so it never
+answers `failed`; a written-off obligation would be the one case for it, should Money add one.
+
+An occurrence is kept per chart: when several charts take the same key (Me pays, a company I run
+receives), the person's own chart answers, else the first chart in the person's order. An
+obligation answers before an expected flow of the same chart; an incurred flow whose obligation
+was deleted answers nothing.
+
+**Change signals.** Beside `attributions`' comparison, after a committed write Money compares a
+fingerprint of what `status` answers for every key it keeps (state, reason, amounts, due day,
+settled day, currency, estimate and the row) with the one consumers last heard, and notifies
+`obligations` with `{ ids }` holding the keys that differ, or no ids when more than 100 differ
+(`SIGNAL_LIMIT`). A settlement, an adjustment, a void or restore, a schedule's change in World and
+incurring on a new day are writes and are told; time passing alone isn't (overdue is derived).
+Hosts without `services.changes` get no signals.
+
 ## Screens
 
 Each page has a search box and filters (the SDK's view: their events never reach `onEvent`), a
@@ -525,7 +580,10 @@ from either side, Clear, Archive and Void with their reverts, Settings' currency
 EUR → HUF → USD redraws every screen and reads typed amounts each way), charts and
 ledger accounts, the attributions service (totals as subject and context, a period, lines and
 where they open, refused params, `forget`) and its change signals (the ids a committed change
-touched, nothing for an unrelated change or without `services.changes`), the map's effects, the
+touched, nothing for an unrelated change or without `services.changes`), the obligations service
+(an expected flow open with its predicted amount, partly paid open, settled succeeded with its
+day, void canceled, a schedule World stopped canceled, unknown keys left out, refused params) and
+its signals (the keys a settlement, a void and World's change touched), the map's effects, the
 vocabularies and the sandbox sample.
 `scripts/verify-package.ts` runs the built archive as ToolBelt does, adds an account and a
 transaction through events and checks `money.sqlite` keeps the account, its opening entry and the
