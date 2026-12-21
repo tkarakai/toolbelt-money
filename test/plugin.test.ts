@@ -254,6 +254,7 @@ test("New transaction: a subject and a context from World attribute it; picking 
 	expect(contexts).toEqual(expect.arrayContaining(["Car lease", "Summer trip"]));
 	await draft(T, "transaction-draft", "context", "Car lease");
 	expect(fields(dialogForm())).toMatchObject({ context: "3", subject: "2" });
+	expect(dialogForm().fields.find((f: any) => f.id === "context").description).toBe("An arrangement or an event in World it was part of.");
 	await event(T, "save-transaction", { dialog: "transaction-new" });
 	const r = table().rows[0];
 	expect(fields(r.pane.find((n: any) => n.type === "form"))).toMatchObject({ subject: "2", context: "3", classified: true });

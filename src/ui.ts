@@ -439,7 +439,7 @@ function transactionDialog(d: TransactionDraft, n: Names) {
 					amount: { placeholder: `${amountText(4_520 * scale(n), n.currency)} (${n.currency.code})`, description: `Money out unless the ${N.ledger} is income; "+" for money in, "-" for out.` },
 					category: { placeholder: L.noCategory },
 					subject: { placeholder: n.w.connected() ? "Nothing in particular" : "World isn't connected" },
-					context: { placeholder: "None" },
+					context: { placeholder: "None", description: L.contextHint },
 					notes: { markdown: true },
 				},
 			}),
@@ -467,7 +467,7 @@ function splitDialog(d: SplitDraft, n: Names) {
 			ui.form("split-draft", {
 				facts: { ...(d.portions && { portions: true }) },
 				values: { ledger: d.ledger, amount: d.amount, memo: d.memo, ...(!d.portions && { subject: d.subject, context: d.context }) },
-				fields: { ledger: { placeholder: `A ${N.ledger}, or a ${N.account}…`, autofocus: d.dialog === "split-new" }, amount: { placeholder: `${amountText(3_000 * scale(n), n.currency)} (${n.currency.code})`, description: `Unsigned: money out of the ${N.account} for it; "+" for money in.` }, ...(!d.portions && { subject: { placeholder: "Nothing in particular" }, context: { placeholder: "None" } }) },
+				fields: { ledger: { placeholder: `A ${N.ledger}, or a ${N.account}…`, autofocus: d.dialog === "split-new" }, amount: { placeholder: `${amountText(3_000 * scale(n), n.currency)} (${n.currency.code})`, description: `Unsigned: money out of the ${N.account} for it; "+" for money in.` }, ...(!d.portions && { subject: { placeholder: "Nothing in particular" }, context: { placeholder: "None", description: L.contextHint } }) },
 			}),
 		],
 	});
@@ -481,7 +481,7 @@ function portionDialog(d: PortionDraft, n: Names) {
 			...errorText(d.error),
 			ui.form("portion-draft", {
 				values: { amount: d.amount, subject: d.subject, context: d.context, classified: d.classified },
-				fields: { amount: { placeholder: n.currency.code, autofocus: d.dialog === "portion-split" }, subject: { placeholder: "Nothing in particular" }, context: { placeholder: "None" }, classified: { description: "Off: nobody has said yet." } },
+				fields: { amount: { placeholder: n.currency.code, autofocus: d.dialog === "portion-split" }, subject: { placeholder: "Nothing in particular" }, context: { placeholder: "None", description: L.contextHint }, classified: { description: "Off: nobody has said yet." } },
 			}),
 		],
 	});
@@ -916,7 +916,7 @@ function obligationDialog(d: ObligationDraft, n: Names) {
 			...errorText(d.error),
 			ui.form("obligation-draft", {
 				values: { direction: d.direction, chart: d.chart, counterparty: d.counterparty, reference: d.reference, amount: d.amount, due: d.due, context: d.context, notes: d.notes },
-				fields: { counterparty: { placeholder: `Choose or type a ${N.counterparty}…`, autofocus: true }, reference: { placeholder: "INV-2231, December rent" }, amount: { placeholder: `${amountText(180_000 * scale(n), n.currency)} (${n.currency.code})` }, context: { placeholder: "None" }, notes: { markdown: true } },
+				fields: { counterparty: { placeholder: `Choose or type a ${N.counterparty}…`, autofocus: true }, reference: { placeholder: "INV-2231, December rent" }, amount: { placeholder: `${amountText(180_000 * scale(n), n.currency)} (${n.currency.code})` }, context: { placeholder: "None", description: L.contextHint }, notes: { markdown: true } },
 			}),
 		],
 	});
