@@ -173,7 +173,7 @@ first financial posting):
   account and its own chart's counter-account. Paying yourself a salary from a company is: company
   current account −x, the company's Salaries +x; personal checking +x, the person's Salary −x.
   Each chart's counter-account is Between charts unless another of its ledger accounts is chosen
-  ("From's books record it as", "To's books record it as");
+  ("From books it as", "To books it as");
 - **opening**: a financial account's opening entry, never on the register.
 
 Register edits keep entries balanced: a simple entry's category posting mirrors its amount (and

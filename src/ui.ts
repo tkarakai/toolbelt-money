@@ -367,7 +367,7 @@ function transactionRow(n: Names, s: Seen, ctx: Context, running?: Map<number, n
 		});
 	}
 	const otherSide = facts.transfer ? m.cashPostings(e, n.byLedger).find((x) => x.posting.key !== s.posting.key) : undefined;
-	const marks = [...(s.posting.cleared ? [{ icon: "circle-check", tooltip: L.cleared }] : []), ...(receipts ? [{ icon: "paperclip", tooltip: plural(receipts, N.receipt) }] : []), ...(settles ? [{ icon: "badge-check", tooltip: `${L.settles} ${plural(settles, N.obligation)}` }] : [])];
+	const marks = [...(s.posting.cleared ? [{ icon: "circle-check", tooltip: L.cleared }] : []), ...(receipts ? [{ icon: "paperclip", tooltip: plural(receipts, N.receipt) }] : []), ...(settles ? [{ icon: "file-check", tooltip: `${L.settles} ${plural(settles, N.obligation)}` }] : [])];
 	const categoryCell = facts.transfer
 		? muted(facts.cross ? `${N.Transfer} · ${chartName(n, otherSide!.account.chart)}` : N.Transfer)
 		: facts.split
@@ -473,10 +473,57 @@ function portionDialog(d: PortionDraft, n: Names) {
 	});
 }
 
+/** An open obligation as settling choices name it: its title, due day and what's outstanding. */
+export const obligationChoice = (n: Names, o: Obligation) => `${n.m.obligationTitle(o)} · due ${dateWords(o.due)} · ${money(n.m.outstanding(o), n.currency)}`;
+/** A cash posting as settling choices name it: its day, title, amount and account. */
+export const postingChoice = (n: Names, c: { entry: Entry; posting: Posting; account: Account }) => `${dateWords(c.entry.date)} · ${transactionTitle(n, c)} · ${money(c.posting.amount, n.currency, true)} · ${c.account.name}`;
+
+/** Whether a cash posting can pay an obligation: its chart, money in for a receivable and out for a payable. */
+const pays = (n: Names, o: Obligation, c: { posting: Posting; account: Account }) => c.account.chart === o.chart && Math.sign(c.posting.amount) === (n.m.direction(o) === "receivable" ? 1 : -1);
+
+/** The open obligations, as the `open-obligations` vocabulary and settling dialogs list them. */
+export function openObligations(n: Names) {
+	return n.m.obligations().filter((o) => !o.void && n.m.outstanding(o) > 0).map((o) => ({ id: String(o.id), label: obligationChoice(n, o), obligation: o }));
+}
+
+/**
+ * The cash postings that could settle an open obligation (newest first, at most 400), as the
+ * `settle-postings` vocabulary and settling dialogs list them, by "entry:posting".
+ */
+export function settlePostings(n: Names) {
+	const open = openObligations(n).map((x) => x.obligation);
+	const byLedger = n.m.accountsByLedger();
+	const labels = new Set<string>();
+	const out: { id: string; label: string; entry: Entry; posting: Posting; account: Account }[] = [];
+	for (const entry of n.m.entries()) {
+		for (const c of n.m.cashPostings(entry, byLedger)) {
+			if (out.length >= 400) return out;
+			if (n.m.capacity(entry.id, c.posting.key) <= 0 || !open.some((o) => pays(n, o, c))) continue;
+			let label = postingChoice(n, { entry, posting: c.posting, account: c.account });
+			if (labels.has(label)) label = `${label} (${entry.id})`;
+			labels.add(label);
+			out.push({ id: `${entry.id}:${c.posting.key}`, label, entry, posting: c.posting, account: c.account });
+		}
+	}
+	return out;
+}
+
 function settleEntryDialog(d: SettleEntryDraft, n: Names) {
+	// Every open obligation (the vocabulary), those this entry's money can settle first.
+	const e = n.m.entry(d.entry);
+	const cash = e ? n.m.cashPostings(e).filter((c) => n.m.capacity(e.id, c.posting.key) > 0) : [];
+	const all = openObligations(n);
+	const fits = all.filter((x) => cash.some((c) => pays(n, x.obligation, c)));
+	const options = [...fits, ...all.filter((x) => !fits.includes(x))].map((x) => ({ value: x.id, label: x.label }));
 	return ui.dialog("settle-entry", {
 		submit: { label: L.save },
-		children: [...errorText(d.error), ui.form("settle-entry-draft", { values: { obligation: d.obligation, amount: d.amount }, fields: { amount: { placeholder: `What's outstanding (${n.currency.code})` } } })],
+		children: [
+			...errorText(d.error),
+			ui.form("settle-entry-draft", {
+				values: { obligation: d.obligation, amount: d.amount },
+				fields: { obligation: { options, placeholder: fits.length ? `Choose the ${N.obligation}…` : `No open ${N.obligation} this can settle` }, amount: { placeholder: `What's outstanding (${n.currency.code})` } },
+			}),
+		],
 	});
 }
 
@@ -808,7 +855,8 @@ function obligationRow(n: Names, o: Obligation, ctx: Context): Row {
 				items: [
 					{ label: L.outstanding, value: money(outstanding, c), ...(status === "overdue" && { tone: "danger" as const }) },
 					{ label: N.Settlements, value: money(settlements.reduce((t, s) => t + s.amount, 0), c) },
-					{ label: N.Adjustments, value: money(adjustments.reduce((t, a) => t + a.amount, 0), c, true) },
+					// Three figures don't fit a narrow drawer: adjustments only when there are any.
+					...(adjustments.length ? [{ label: N.Adjustments, value: money(adjustments.reduce((t, a) => t + a.amount, 0), c, true) }] : []),
 				],
 			},
 			{
@@ -860,9 +908,20 @@ function obligationDialog(d: ObligationDraft, n: Names) {
 }
 
 function settleObligationDialog(d: SettleObligationDraft, n: Names) {
+	// Every posting the vocabulary has, those that can pay this obligation first.
+	const o = n.m.obligation(d.obligation);
+	const all = settlePostings(n);
+	const fits = o ? all.filter((x) => pays(n, o, x)) : [];
+	const options = [...fits, ...all.filter((x) => !fits.includes(x))].map((x) => ({ value: x.id, label: x.label }));
 	return ui.dialog("settle-obligation", {
 		submit: { label: L.save },
-		children: [...errorText(d.error), ui.form("settle-obligation-draft", { values: { posting: d.posting, amount: d.amount }, fields: { posting: { placeholder: `Choose the ${N.transaction}…` }, amount: { placeholder: `What's outstanding (${n.currency.code})` } } })],
+		children: [
+			...errorText(d.error),
+			ui.form("settle-obligation-draft", {
+				values: { posting: d.posting, amount: d.amount },
+				fields: { posting: { options, placeholder: fits.length ? `Choose the ${N.transaction}…` : `No ${N.transaction} can settle it yet` }, amount: { placeholder: `What's outstanding (${n.currency.code})` } },
+			}),
+		],
 	});
 }
 

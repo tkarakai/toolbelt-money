@@ -587,6 +587,8 @@ test("obligations: a payment the wrong way is refused; overdue shows; Void rever
 	expect(plain(bill())).toMatchObject({ direction: "We owe", status: "Overdue" });
 	const salary = table(T).rows.find((r: any) => text(r.cells.counterparty) === "Acme Robotics Ltd");
 	await event(T, "settle-transaction", { rowId: salary.id });
+	// Money in can't pay what you owe: the dialog says nothing fits, and Save refuses it.
+	expect(dialogForm().fields.find((f: any) => f.id === "obligation").placeholder).toBe("No open obligation this can settle");
 	await draft(T, "settle-entry-draft", "obligation", bill().id);
 	expect((await event(T, "save-settle-entry", { dialog: "settle-entry" })).error).toContain("You owe it");
 	await event(T, "dialog-close", {});

@@ -17,6 +17,8 @@ import {
 	counterpartiesPage,
 	counterpartyDraft,
 	namesOf,
+	openObligations,
+	settlePostings,
 	obligationDraft,
 	obligationsPage,
 	seenFrom,
@@ -515,28 +517,8 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				things: () => w.entries("thing", linked("thing")),
 				contexts: () => w.entries("context", linked("context")),
 				arrangements: () => w.entries("arrangement", linked("arrangement")),
-				openObligations: () =>
-					mm
-						.obligations()
-						.filter((o) => !o.void && mm.outstanding(o) > 0)
-						.map((o) => ({ id: String(o.id), label: `${mm.obligationTitle(o)} · due ${dateWords(o.due)} · ${money(mm.outstanding(o), mm.currency())}` })),
-				settlePostings: () => {
-					const byLedger = mm.accountsByLedger();
-					const n = names();
-					const seen = new Set<string>();
-					return mm
-						.entries()
-						.slice(0, 400)
-						.flatMap((e) =>
-							mm.cashPostings(e, byLedger).flatMap((c) => {
-								if (mm.capacity(e.id, c.posting.key) <= 0) return [];
-								let label = `${dateWords(e.date)} · ${transactionTitle(n, { entry: e, posting: c.posting, account: c.account })} · ${money(c.posting.amount, n.currency, true)} · ${c.account.name}`;
-								if (seen.has(label)) label = `${label} (${e.id})`;
-								seen.add(label);
-								return [{ id: `${e.id}:${c.posting.key}`, label }];
-							}),
-						);
-				},
+				openObligations: () => openObligations(names()).map(({ id, label }) => ({ id, label })),
+				settlePostings: () => settlePostings(names()).map(({ id, label }) => ({ id, label })),
 				currencies,
 			});
 			mm.seed();
