@@ -46,6 +46,15 @@ one payment can settle several, and one invoice can take several payments. A cre
 is an adjustment. What's outstanding and whether it's open, partly paid, paid, overdue or void are
 worked out from those, never typed. By default you see what's still owed.
 
+With World, its **schedules** come in by themselves: the rent your tenants pay you, the premium you
+pay your insurer, a variable utilities bill (by its estimate). **Upcoming** lists what they predict
+for the next 90 days ("Rent, Jan 2027: €2,000.00 from Jordan Lee"), and each becomes an obligation
+on its day, with its arrangement as the context and its counterparty linked to the person or
+company in World. Change a schedule in World and what's still to come follows; what's already due
+or paid stays as it was. When a transaction looks like it pays one (the same counterparty, about the
+amount, near the due day), its drawer says so: **Settle it** settles it and says what the payment
+was for (the arrangement and what it's about), unless you already have.
+
 **Settings** (ToolBelt's Settings → Plugin settings → Money) holds the **home currency** every
 amount is in, which starts as your region's, the **charts of accounts** (one per person or
 business, optionally linked to World), and each chart's **categories**, optionally in groups one

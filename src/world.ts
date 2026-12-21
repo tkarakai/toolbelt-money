@@ -3,9 +3,12 @@
 // financial accounts, counterparties, attributions and obligations link to. It is optional
 // (capability `services`): without World the screens show the names last seen (`Store.seen`).
 // With `services.changes`, World says when its subjects change and the catalog is asked again.
-// From subjects 1.4, World also answers each arrangement's subject things (`arrangements`): picking
-// an arrangement as a context suggests the first as the subject.
+// From subjects 1.4, World also answers each arrangement in detail (`arrangements`): its roles, with
+// who is in each and their shares, and its terms. Picking an arrangement as a context suggests its
+// first subject thing as the subject, and its commitment schedules become expected flows and
+// obligations (`arranged`, schedules.ts).
 import { ServiceCallError, type Context, type VocabularyEntry } from "@toolbelt/sdk";
+import { parseArrangements, type ArrangementDetail } from "./schedules";
 
 export const SUBJECTS = "subjects";
 /** The `subjects` API Money is written for: 1.1 answers arrangements and happenings. */
@@ -56,7 +59,15 @@ export const canUse = (c: Context) => c.capabilities.has("services") && c.servic
  * subjects changed and when a render finds it stale. `seen` reads and `remember` keeps the names
  * last seen; `changed` runs when the catalog's answer differs from the last one.
  */
-export function world(options: { now: () => number; invalidate: () => void; seen: () => Map<string, { name: string; type: string }>; remember: (subjects: Subject[]) => void; changed?: (catalog: Subject[]) => void }) {
+export function world(options: {
+	now: () => number;
+	invalidate: () => void;
+	seen: () => Map<string, { name: string; type: string }>;
+	remember: (subjects: Subject[]) => void;
+	changed?: (catalog: Subject[]) => void;
+	/** World answered its arrangements in detail (every answer, changed or not); returns whether Money changed anything. */
+	arranged?: (arrangements: ArrangementDetail[]) => boolean;
+}) {
 	let catalog: { subjects: Subject[]; about: Map<string, string[]>; at: number; provider: string } | undefined;
 	let asking: Promise<void> | undefined;
 
@@ -68,9 +79,12 @@ export function world(options: { now: () => number; invalidate: () => void; seen
 			const state = c.services.state(SUBJECTS);
 			// From 1.4: which things each arrangement is about, for suggestions. Without it, none.
 			let about = new Map<string, string[]>();
+			let details: ArrangementDetail[] | undefined;
 			if (state.state === "available" && apiAtLeast(state.provider.api, ARRANGEMENTS_API)) {
 				try {
-					about = subjectThings(await c.services.call(SUBJECTS, "arrangements", {}));
+					const answer = await c.services.call(SUBJECTS, "arrangements", {});
+					about = subjectThings(answer);
+					details = parseArrangements(answer);
 				} catch (e) {
 					if (!(e instanceof ServiceCallError)) console.error(`money: asking World's arrangements failed: ${String((e as Error)?.message ?? e)}`);
 				}
@@ -80,10 +94,10 @@ export function world(options: { now: () => number; invalidate: () => void; seen
 			// The names of what Money links to, kept for when World isn't there.
 			const linked = options.seen();
 			options.remember(list.filter((s) => linked.has(s.id)));
-			if (before !== JSON.stringify([list, [...about]])) {
-				options.changed?.(list);
-				options.invalidate();
-			}
+			const differs = before !== JSON.stringify([list, [...about]]);
+			if (differs) options.changed?.(list);
+			const synced = details ? (options.arranged?.(details) ?? false) : false;
+			if (differs || synced) options.invalidate();
 		} catch (e) {
 			// Kept as it was: links read by the names last seen.
 			if (!(e instanceof ServiceCallError)) console.error(`money: listing World's subjects failed: ${String((e as Error)?.message ?? e)}`);
@@ -116,6 +130,11 @@ export function world(options: { now: () => number; invalidate: () => void; seen
 		/** Before a render: a stale catalog is asked for again. */
 		touch(c: Context) {
 			if (canUse(c) && (!catalog || options.now() - catalog.at > CATALOG_FRESH_MS)) void refresh(c);
+		},
+		/** Whether World answers arrangements in detail (subjects 1.4): its schedules can be read. */
+		schedules: (c: Context) => {
+			const state = c.services.state(SUBJECTS);
+			return canUse(c) && state.state === "available" && apiAtLeast(state.provider.api, ARRANGEMENTS_API);
 		},
 		/** Whether there's a catalog now. */
 		connected: () => !!catalog,

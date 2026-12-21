@@ -8,7 +8,8 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ACCOUNTS, bindLists, COUNTERPARTIES, OBLIGATIONS, SETTINGS, surface, TRANSACTIONS, ui } from "./declared";
 import { N } from "./labels";
-import { CURRENCIES, dateWords, isAccountKind, isCategoryType, localDate, money, Money, parseAmount, type Doc, type Party, type Portion } from "./model";
+import { addDays, CURRENCIES, dateWords, HORIZON_DAYS, isAccountKind, isCategoryType, localDate, money, Money, parseAmount, type Doc, type Obligation, type Party, type Portion } from "./model";
+import { scheduleOccurrences, type ArrangementDetail } from "./schedules";
 import { SAMPLE_ACCOUNTS, SAMPLE_ATTRIBUTIONS, SAMPLE_CHARTS, SAMPLE_COUNTERPARTIES, SAMPLE_OBLIGATIONS, SAMPLE_RECEIPTS, SAMPLE_SPLITS, SAMPLE_TRANSACTIONS, SAMPLE_TRANSFERS } from "./sample";
 import { Invalid, Store } from "./store";
 import {
@@ -74,6 +75,10 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 	const open = options.open ?? openWithMac;
 	let model: Money | undefined;
 	let context: Context | undefined;
+	/** The day schedules were last brought in step with World, and the terms left out for their currency. */
+	let syncedDay: string | undefined;
+	let otherCurrency: string[] = [];
+	let midnight: ReturnType<typeof setTimeout> | undefined;
 	const m = () => (model ??= new Money(new Store(options.file ?? join(dataDir(), "money.sqlite")), now, dataDir, options.locale ?? macLocale));
 	const w = world({
 		now,
@@ -81,8 +86,73 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		seen: () => m().store.allSeen(),
 		remember: (list) => void m().store.remember(list.map((s) => ({ id: s.id, name: s.name, type: s.type })), now()),
 		changed: (list) => linkSelf(list),
+		arranged: (details) => syncSchedules(details),
 	});
-	const names = (): Names => namesOf(m(), w);
+	const names = (): Names => ({ ...namesOf(m(), w), otherCurrency });
+
+	/**
+	 * Brings expected flows and obligations in step with World's commitment schedules: every
+	 * occurrence from each linked chart's books start (today without accounts) to the horizon, in the
+	 * home currency; schedules in another currency are named on Obligations instead. Returns whether
+	 * anything changed.
+	 */
+	function syncSchedules(details: ArrangementDetail[]): boolean {
+		const mm = m();
+		const today = mm.today();
+		const charts = mm.charts().flatMap((c) => {
+			if (c.entity === null) return [];
+			const start = mm.booksStart(c.id);
+			return [{ id: c.id, entity: c.entity, from: start && start < today ? start : today }];
+		});
+		const all = scheduleOccurrences(details, charts, addDays(today, HORIZON_DAYS));
+		const code = mm.currency().code;
+		const left = [...new Set(all.filter((o) => o.currency !== code).map((o) => `${o.termName} (${o.arrangementName})`))];
+		const leftChanged = JSON.stringify(left) !== JSON.stringify(otherCurrency);
+		otherCurrency = left;
+		const r = guard(() => mm.syncSchedules(all.filter((o) => o.currency === code), today));
+		syncedDay = today;
+		// The names of what the new obligations link to, for when World isn't there.
+		const kept = all.filter((o) => r.incurred.some((ob) => ob.occurrence === o.key));
+		mm.store.remember([...kept.flatMap((o) => [...o.parties.map((p) => ({ ...p, type: "thing" })), { id: o.arrangement, name: o.arrangementName, type: "arrangement" }])], now());
+		return leftChanged || r.added + r.changed + r.voided + r.incurred.length > 0;
+	}
+
+	/** Before a render: a stale catalog is asked for again, and so is World on a new day (schedules come due). */
+	function touch(ctx: Context) {
+		w.touch(ctx);
+		if (syncedDay !== undefined && syncedDay !== m().today() && w.schedules(ctx)) void w.changed(ctx);
+	}
+
+	/** At each local midnight, World is asked again so occurrences that came due become obligations. */
+	function everyDay(ctx: Context) {
+		if (midnight) clearTimeout(midnight);
+		const at = new Date(now());
+		at.setHours(24, 0, 5, 0);
+		midnight = setTimeout(() => {
+			if (w.schedules(ctx)) void w.changed(ctx);
+			everyDay(ctx);
+		}, Math.max(1_000, at.getTime() - now()));
+		(midnight as { unref?: () => void }).unref?.();
+	}
+
+	/** After a change that moves which occurrences Money wants (a chart's entity, its books' start, the currency): World is asked again. */
+	function resync(ctx: Context) {
+		if (w.schedules(ctx)) void w.changed(ctx);
+	}
+
+	/** What a schedule's obligation is for: its occurrence's subject thing, else the first World lists for its arrangement. */
+	function subjectOf(o: Obligation): { id: string; name: string } | null {
+		const e = m().expectedOf(o.id);
+		if (e?.subject) return { id: e.subject, name: w.name(e.subject, e.subjectName) };
+		const s = o.context !== null ? w.suggest(o.context) : undefined;
+		return s ? { id: s.id, name: s.name } : null;
+	}
+
+	/** After a settlement: an entry nobody has attributed yet is attributed to the obligation's arrangement and subject. */
+	function attributeSettled(ctx: Context, entry: number, o: Obligation) {
+		const changed = m().attributeToObligation(entry, o, subjectOf(o));
+		if (changed && changed.before !== changed.after) ctx.recorded({ row: String(entry), field: N.Attribution, from: "Unclassified", to: [changed.after.portions[0].subjectName, changed.after.portions[0].contextName].filter(Boolean).join(" · ").slice(0, 200) });
+	}
 
 	/** The person's chart takes World's Me as its reporting entity, once, when World first answers. */
 	function linkSelf(list: Subject[]) {
@@ -525,7 +595,10 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			if (!mm.store.meta("personal-chart")) mm.store.setMeta("personal-chart", String(mm.charts()[0].id));
 			// A sandboxed profile starts with fictional data, so the screens have something to show.
 			if (ctx.sandbox && !mm.accounts().length) sample();
-			if (ctx.capabilities.has("services")) w.onState(ctx);
+			if (ctx.capabilities.has("services")) {
+				w.onState(ctx);
+				everyDay(ctx);
+			}
 		},
 		onServiceState(service, _status, ctx) {
 			if (service === SUBJECTS) w.onState(ctx);
@@ -536,16 +609,18 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		},
 		prepare: () => ({ ready: true }),
 		stop() {
+			if (midnight) clearTimeout(midnight);
+			midnight = undefined;
 			model?.store.close();
 			model = undefined;
 			context = undefined;
 		},
 		render: {
-			[surface(TRANSACTIONS)]: (ctx, view) => (w.touch(ctx), transactionsPage(names(), view, ctx, drafts.get(key(surface(TRANSACTIONS), view.instance)))),
-			[surface(ACCOUNTS)]: (ctx, view) => (w.touch(ctx), accountsPage(names(), view, ctx, drafts.get(key(surface(ACCOUNTS), view.instance)))),
-			[surface(COUNTERPARTIES)]: (ctx, view) => (w.touch(ctx), counterpartiesPage(names(), view, ctx, drafts.get(key(surface(COUNTERPARTIES), view.instance)))),
-			[surface(OBLIGATIONS)]: (ctx, view) => (w.touch(ctx), obligationsPage(names(), view, ctx, drafts.get(key(surface(OBLIGATIONS), view.instance)))),
-			[surface(SETTINGS)]: (ctx, view) => (w.touch(ctx), settingsPage(names(), drafts.get(key(surface(SETTINGS), view.instance)))),
+			[surface(TRANSACTIONS)]: (ctx, view) => (touch(ctx), transactionsPage(names(), view, ctx, drafts.get(key(surface(TRANSACTIONS), view.instance)))),
+			[surface(ACCOUNTS)]: (ctx, view) => (touch(ctx), accountsPage(names(), view, ctx, drafts.get(key(surface(ACCOUNTS), view.instance)))),
+			[surface(COUNTERPARTIES)]: (ctx, view) => (touch(ctx), counterpartiesPage(names(), view, ctx, drafts.get(key(surface(COUNTERPARTIES), view.instance)))),
+			[surface(OBLIGATIONS)]: (ctx, view) => (touch(ctx), obligationsPage(names(), view, ctx, drafts.get(key(surface(OBLIGATIONS), view.instance)))),
+			[surface(SETTINGS)]: (ctx, view) => (touch(ctx), settingsPage(names(), drafts.get(key(surface(SETTINGS), view.instance)))),
 		},
 		onClose(s, _ctx, { instance }) {
 			drafts.delete(key(s, instance));
@@ -723,8 +798,24 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 						const amount = positiveAmount(x.amount) ?? Math.min(m().outstanding(o), m().capacity(x.entry, p.key));
 						m().settle({ obligation: o.id, entry: x.entry, posting: p.key, amount });
 						ctx.recorded({ row: String(x.entry), field: L_SETTLES, from: "—", to: `${m().obligationTitle(o)} ${money(amount, c())}` });
+						attributeSettled(ctx, x.entry, o);
 						ctx.toast(`Settled ${money(amount, c())} of ${m().obligationTitle(o)}`, "success");
 					});
+				}
+				case "settle-suggested": {
+					const seen = seenOf(payload?.rowId, view);
+					const hit = m().suggestSettlement(seen.entry);
+					if (!hit) throw new InvalidInput(`Nothing open looks like what it pays: choose the ${N.obligation} with Settle.`);
+					const o = hit.obligation;
+					const amount = Math.min(m().outstanding(o), m().capacity(seen.entry.id, hit.posting.key));
+					guard(() => m().store.transaction(() => {
+						m().settle({ obligation: o.id, entry: seen.entry.id, posting: hit.posting.key, amount });
+						ctx.recorded({ row: String(seen.entry.id), field: L_SETTLES, from: "—", to: `${m().obligationTitle(o)} ${money(amount, c())}` });
+						attributeSettled(ctx, seen.entry.id, o);
+					}));
+					ctx.toast(`Settled ${money(amount, c())} of ${m().obligationTitle(o)}`, "success");
+					ctx.invalidate();
+					return;
 				}
 				case "settle-obligation":
 					return open1({ dialog: "settle-obligation", obligation: obligationOf(payload?.rowId).id, posting: "", amount: "" });
@@ -738,6 +829,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 						const amount = positiveAmount(x.amount) ?? Math.min(m().outstanding(o), m().capacity(entry, posting));
 						m().settle({ obligation: o.id, entry, posting, amount });
 						ctx.recorded({ row: String(o.id), field: N.Settlements, from: "—", to: `${dateWords(m().entry(entry)!.date)} ${money(amount, c())}` });
+						attributeSettled(ctx, entry, o);
 						ctx.toast(`Settled ${money(amount, c())} of ${m().obligationTitle(o)}`, "success");
 					});
 				}
@@ -908,11 +1000,13 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					if (d.id === undefined)
 						return save(k, instance, null, ctx, () => {
 							const ch = m().addChart(f);
+							resync(ctx);
 							return { id: ch.id, title: ch.name };
 						});
 					return inDialog(k, ctx, () => {
 						const changed = m().changeChart(d.id!, f);
 						if (!changed || changed.before === changed.after) return;
+						resync(ctx);
 						const fields: [string, string, string][] = [
 							["Name", changed.before.name, changed.after.name],
 							[N.Entity, changed.before.entity !== null ? w.name(changed.before.entity, changed.before.entityName) : changed.before.entityName, changed.after.entity !== null ? w.name(changed.after.entity, changed.after.entityName) : changed.after.entityName],
@@ -1113,6 +1207,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				if (!isAccountKind(value)) throw new InvalidInput("Choose one of the kinds.");
 				return done(guard(() => m().changeAccount(a.id, { kind: value })));
 			}
+			if (field === "chart" || field === "opened") resync(ctx);
 			if (field === "chart") return done(guard(() => m().changeAccount(a.id, { chart: chartFrom(value) })));
 			if (field === "opening") return done(guard(() => m().changeAccount(a.id, { opening: plainAmount(value, "The opening balance") })));
 			if (field === "arrangement") {
@@ -1163,6 +1258,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			ctx.invalidate();
 			if (changed.before === changed.after) return { unchanged: true };
 			ctx.toast(`Amounts are in ${changed.after.name} (${changed.after.code}) now`, "success");
+			resync(ctx);
 			return;
 		}
 		return false;

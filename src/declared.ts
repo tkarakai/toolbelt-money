@@ -4,7 +4,7 @@
 // its Save is the change. A record's fields are set in its drawer, which saves as it changes.
 // Every label is in labels.ts.
 import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
-import { ACCOUNT_KIND_LABELS, DIRECTION_LABELS, L, N, SCREENS, STATUS_LABELS } from "./labels";
+import { ACCOUNT_KIND_LABELS, DIRECTION_LABELS, L, N, SCREENS, STATUS_LABELS, UPCOMING_LABEL } from "./labels";
 import { ACCOUNT_KINDS } from "./model";
 
 /** The screens, by manifest id, and their surfaces. */
@@ -17,10 +17,12 @@ export const surface = (screen: string) => `screen:${screen}`;
 /** The Archive filter's one option; the Attribution filter's. */
 export const ARCHIVED = "yes";
 export const UNCLASSIFIED = "unclassified";
+/** The Status filter's option for expected flows. */
+export const UPCOMING = "upcoming";
 
 /** The Date filter's options: each a range of days ending today (`dateRange` in ui.ts). */
 export const DATE_RANGES = Object.entries(L.dateRanges).map(([value, label]) => ({ value, label }));
-export const STATUS_OPTIONS = Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }));
+export const STATUS_OPTIONS = [{ value: UPCOMING, label: UPCOMING_LABEL }, ...Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))];
 export const DIRECTION_OPTIONS = Object.entries(DIRECTION_LABELS).map(([value, label]) => ({ value, label }));
 const KIND_OPTIONS = ACCOUNT_KINDS.map((k) => ({ value: k.value, label: ACCOUNT_KIND_LABELS[k.value].label }));
 
@@ -35,10 +37,11 @@ const CONTEXT = `The World arrangement or happening it was part of (a lease, an 
 const CLASSIFIED = `On once someone has said what it was for; off is unclassified. On with neither a ${N.Subject.toLowerCase()} nor a ${N.Context.toLowerCase()}: about nothing in particular.`;
 
 /** A transaction's facts, which its row's actions, fields and drawer depend on. A true-or-false fact left out is false. */
-export const transactionFacts = (f: { cleared: boolean; transfer: boolean; split: boolean; cross: boolean; portions: boolean; category: boolean }): Facts =>
+export const transactionFacts = (f: { cleared: boolean; transfer: boolean; split: boolean; cross: boolean; portions: boolean; category: boolean; suggested: boolean }): Facts =>
 	Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 export const accountFacts = (a: { archived: boolean }, used: boolean): Facts => ({ ...(a.archived && { archived: true }), ...(used && { used: true }) });
-export const obligationFacts = (o: { void: boolean }, settled: boolean, paid: boolean): Facts => ({ ...(o.void && { void: true }), ...(settled && { settled: true }), ...(paid && { paid: true }) });
+export const obligationFacts = (o: { void: boolean; estimate?: boolean; occurrence: string | null }, settled: boolean, paid: boolean): Facts => ({ ...(o.void && { void: true }), ...(settled && { settled: true }), ...(paid && { paid: true }), ...(o.estimate && { estimate: true }), ...(o.occurrence !== null && { scheduled: true }) });
+export const expectedFacts = (e: { estimate: boolean }): Facts => ({ ...(e.estimate && { estimate: true }) });
 export const ledgerFacts = (f: { used: boolean; first: boolean; last: boolean; fixed: boolean }): Facts => Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 export const chartFacts = (f: { used: boolean; first: boolean; last: boolean; only: boolean }): Facts => Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 
@@ -121,6 +124,7 @@ export const ui = declarePlugin({
 						split: { describe: `It has several ${N.splits} (or a split to another account): its drawer lists them.` },
 						portions: { describe: `Its one ${N.split}'s attribution has several portions: the drawer lists them.` },
 						category: { describe: `It has ${N.categories} to attribute.` },
+						suggested: { describe: `It looks like it pays an open ${N.obligation} (same ${N.counterparty}, about the amount outstanding, near the due day): its drawer's Settles names it, and Settle it confirms.` },
 					},
 					forms: ["transaction", "transfer"],
 					lists: {
@@ -155,19 +159,25 @@ export const ui = declarePlugin({
 			tables: { counterparties: { row: `A ${N.counterparty}, titled by its name.`, forms: ["counterparty"] } },
 		},
 		[surface(OBLIGATIONS)]: {
-			purpose: `Monetary ${N.obligations} (invoices issued and received): who owes whom, when, the amount and what is outstanding, settled by ${N.transactions}. Without a Status filter, only those still owed.`,
+			purpose: `Monetary ${N.obligations} (invoices; World schedules once due): who owes whom, when, what is outstanding. Upcoming: ${N.expected}s from World's schedules. No Status filter: Upcoming and what is owed.`,
 			filters: {
 				status: { label: L.statusFilter, options: STATUS_OPTIONS },
 				direction: { label: L.directionFilter, options: DIRECTION_OPTIONS },
 				chart: { label: L.chart, options: { vocabulary: "charts" } },
 			},
 			tables: {
+				expected: {
+					row: `An ${N.expected} from a World commitment schedule: the term and its period, the amount from the ${N.chart}'s side and the other party ("Rent, Jan 2027: €1,200.00 to Mr. Kovacs"), its arrangement and day. It becomes an ${N.obligation} on its day. Read only: change the schedule in World.`,
+					facts: { estimate: { describe: "A variable amount: World's estimate." } },
+				},
 				obligations: {
-					row: `An ${N.obligation}, titled by its ${N.counterparty} and reference, with its due date, amount, outstanding and status (derived).`,
+					row: `An ${N.obligation}, titled by its ${N.counterparty} and reference, with its context, due date, amount, outstanding and status (derived).`,
 					facts: {
 						void: { describe: "Void: kept, owes nothing." },
 						settled: { describe: `Some of it is settled: its ${N.chart} and direction stay.` },
 						paid: { describe: "Nothing is outstanding." },
+						estimate: { describe: "Its amount is a variable schedule's estimate: set the amount once it's known." },
+						scheduled: { describe: "A World commitment schedule incurred it: its reference names the term and period, its context the arrangement." },
 					},
 					forms: ["obligation"],
 					lists: {
@@ -220,6 +230,7 @@ export const ui = declarePlugin({
 		"remove-portion": { effect: "write", label: L.remove, on: "items:portions", icon: "x", describe: "Removes a portion; its amount goes back to the first remaining one." },
 		"settle-transaction": { effect: "view", label: L.settle, on: "details:transactions", when: { transfer: false }, opens: "settle-entry", icon: "badge-check", describe: `Applies this ${N.transaction}'s money to an ${N.obligation} (an invoice). It opens its dialog, whose Save records the ${N.settlement}.` },
 		"save-settle-entry": { effect: "write", describe: `The Settle dialog's Save: records the ${N.settlement}.` },
+		"settle-suggested": { effect: "write", label: L.settleSuggested, on: "details:transactions", when: { suggested: true }, icon: "badge-check", describe: `Settles the open ${N.obligation} this ${N.transaction} looks like it pays (its drawer names it), with what's outstanding or what's left of the ${N.transaction}. A ${N.transaction} nobody has attributed yet is attributed to the ${N.obligation}'s arrangement.` },
 		"remove-settlement": { effect: "destructive", label: L.remove, on: ["items:settles", "items:settlements"], confirm: `Remove this ${N.settlement}? The ${N.transaction} and the ${N.obligation} stay.`, icon: "unlink", tone: "destructive", describe: `Removes the ${N.settlement}; the ${N.obligation} is owed again by that much.` },
 		"open-obligation": { effect: "view", agent: false, label: L.open, on: ["details:transactions", "details:counterparties"], icon: "arrow-up-right" },
 		"add-receipt": { effect: "view", label: L.addReceipt, on: "details:transactions", opens: "document-new", icon: "file-plus", describe: "Links one of the person's files to it (a receipt, an invoice), where the file is. It opens the Add receipt dialog, whose Save adds the link." },

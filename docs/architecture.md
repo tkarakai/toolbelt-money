@@ -17,7 +17,8 @@ on one Mac, in one currency: no bank connections, no accounts and no sharing.
 | `src/labels.ts` | Every word the screens show for a concept, a field, a column or an action, in one place. |
 | `src/model.ts` | What Money keeps and its rules: charts, ledger accounts, financial accounts, entries, attribution, counterparties, documents, obligations. |
 | `src/amounts.ts` | Currencies, parsing and showing amounts, dates and the size limits. |
-| `src/world.ts` | World's `subjects` service as Money uses it: the catalog, names last seen, suggestions. |
+| `src/world.ts` | World's `subjects` service as Money uses it: the catalog, names last seen, suggestions, arrangements in detail. |
+| `src/schedules.ts` | World's commitment schedules read into occurrences for each chart: roles on a day, shares, segments, keys. |
 | `src/store.ts` | The SQLite database: records and their revisions (World's store), and World's names last seen. |
 | `src/sample.ts` | The fictional data a sandboxed profile starts with. |
 
@@ -48,7 +49,9 @@ code, docs and the agent map use the names below. Screen words live in `src/labe
 | Monetary obligation | `obligation`: creditor, debtor, due day, original amount, optional context | §12.2 |
 | Settlement | `settlement`: part of an obligation paid by one canonical cash posting | §12.2 |
 | Adjustment | `adjustment`: a signed change to what an obligation claims (a credit, a fee) | §12.2, §14.3 |
-| Schedule occurrence | An obligation's `occurrence` key (schedule/version/period), unused until schedules come | §12.1 |
+| Commitment schedule | A World arrangement's `commitment-schedule` term: who pays whom, how much, how often, as a timeline of segments (World keeps it) | §12.1 |
+| Schedule occurrence | One date of a schedule for one chart, keyed `world:<term>:<date>`: an expected flow's and its obligation's `occurrence` | §12.1 |
+| Expected flow | `expected`: an occurrence kept before it is due (predicted date, amount, direction, source arrangement and term), linked to its obligation once incurred, void when World no longer schedules it | §13 |
 | Document, receipt | `document`: a link to a file where it is, on an entry (a receipt) or an obligation | §3.4 |
 
 Where Money differs from LifeOR2, on purpose:
@@ -74,7 +77,7 @@ savepoints and roll back with the outer one.
 | Table | Columns |
 | --- | --- |
 | `meta` | `key`, `value`: `schema`, the data schema (1), checked on open; `currency`, the home currency's ISO code; `seeded`, set once the currency and the person's chart are made; `personal-chart`, that chart's id; `self-linked`, set once the person's chart took World's Me |
-| `record` | `id` (one AUTOINCREMENT sequence across types: a deleted id is never reused), `type` (`chart`, `ledger`, `account`, `counterparty`, `entry`, `attribution`, `document`, `obligation`, `settlement`, `adjustment`), `created` (epoch ms) |
+| `record` | `id` (one AUTOINCREMENT sequence across types: a deleted id is never reused), `type` (`chart`, `ledger`, `account`, `counterparty`, `entry`, `attribution`, `document`, `obligation`, `settlement`, `adjustment`, `expected`), `created` (epoch ms) |
 | `revision` | `record`, `rev` (1, 2, …), `state` (JSON, keys sorted), `valid_from`, `recorded_at` |
 | `seen` | `id` (World's), `name`, `type`, `at`: the names World last gave what Money links to. Not facts: changed in place |
 
@@ -221,12 +224,13 @@ obligation deletes its links.
 
 ### Obligations
 
-`{ chart, creditor, debtor, reference, due, amount, context, contextName, notes, void, occurrence
-}`. A party is `{ kind: "entity" }` (the chart's reporting entity) or `{ kind: "counterparty", id
-}`; exactly one party is the entity: **receivable** when it's the creditor ("Owed to us"),
-**payable** when it's the debtor ("We owe"). `amount` is the original, positive. `occurrence` is
-the stable schedule/version/period key an obligation a schedule generates will carry; hand-entered
-ones have none.
+`{ chart, creditor, debtor, reference, due, amount, context, contextName, notes, void, occurrence,
+estimate? }`. A party is `{ kind: "entity" }` (the chart's reporting entity) or `{ kind:
+"counterparty", id }`; exactly one party is the entity: **receivable** when it's the creditor ("Owed
+to us"), **payable** when it's the debtor ("We owe"). `amount` is the original, positive.
+`occurrence` is the key of the schedule occurrence a World schedule incurred it from (below);
+hand-entered ones have none. `estimate` is true while the amount is a variable schedule's estimate:
+changing the amount clears it.
 
 A **settlement** `{ obligation, entry, posting, amount }` applies part of one **canonical cash
 posting** (a financial account's posting in the obligation's chart: money in for a receivable,
@@ -242,6 +246,67 @@ lower amount is refused). Once settled, an obligation's chart and direction are 
 change can't take a settled posting below what it settles, out of its chart or to the other sign;
 removing a posting removes its settlements.
 
+**Suggested settlements** (`suggestSettlement`): a transaction that settles nothing yet is matched
+against the obligations still owed. One of its cash postings matches when it is in the
+obligation's chart and direction, has something left to apply, its day is within `MATCH_DAYS` (20)
+of the due day, its amount within `MATCH_TOLERANCE` (10%) of what's outstanding (`MATCH_ESTIMATE`,
+30%, for an estimate), and its counterparty is the obligation's, or one linked to a World thing in
+the schedule's other role (a co-tenant); a transaction without a counterparty matches on the
+account that settled the same counterparty's obligations before. The nearest due day, then the
+nearest amount, wins. The person confirms it (Settle it); nothing is settled on its own.
+
+**Attribution from a settlement** (`attributeToObligation`): settling an obligation with a context
+(from Settle it, either Settle dialog) attributes the settling entry's one income or expense posting
+in that chart to the context (the arrangement) and its subject (a schedule's subject thing, else
+the first World lists for the arrangement), only while that posting is wholly unclassified. A
+reviewed attribution is never changed.
+
+### Schedules, expected flows and obligations
+
+World keeps commitment schedules (rent, premiums, utilities) as terms of its arrangements; Money
+reads them from `subjects.arrangements` (World 1.4) and keeps what they mean for each chart
+(LifeOR2 §12.1 and §13). `src/schedules.ts` is pure: World's answer in, occurrences out.
+
+- **Which schedules.** A chart linked to a World thing (`entity`: Me for the person's chart, a
+  company's Organization) takes a schedule's occurrence when that thing is in the schedule's debtor
+  or creditor role on the occurrence's date (`holds`: an assignment's `from` and `to` are
+  inclusive). In both roles, or neither, it takes none. Receivable when it is the creditor,
+  payable when the debtor.
+- **Occurrences.** Each segment's dates are the SDK's `occurrences(recurrence, due)` (or `due` once)
+  in [`from`, `until`), within the arrangement's start and end, from the chart's books start (its
+  earliest financial account's opening day; today without accounts) to `HORIZON_DAYS` (90) ahead.
+  Each comes from the segment that holds that day and has a stable key, `world:<term>:<date>`. The
+  chart's amount is its entity's share of its role (`shareOn`): its recorded share in a role that
+  holds shares, the unrecorded rest split evenly among those in it without one, the whole in a role
+  that doesn't hold shares; rounded to the minor unit. A variable amount uses its estimate (marked
+  `estimate`), or none. The reference reads "Rent, Jan 2027" (the day for weekly and daily
+  schedules, the term alone for once). The first thing in the other role on the day is the other
+  party; the first thing in the arrangement's subject roles is what the money is for.
+- **Currency.** Occurrences in another currency than the home currency are left out, and Obligations
+  names their schedules.
+- **Expected flows** (`expected`, `ExpectedState`): `{ chart, occurrence, term, termName,
+  arrangement, arrangementName, reference, date, amount, estimate, direction, parties, subject,
+  subjectName, obligation, void }`, one per chart and key, its first revision valid from its date.
+- **Reconciling** (`syncSchedules`, in one transaction, idempotent: the same answer writes nothing):
+  a new occurrence is added; one kept and not incurred takes World's date, amount and parties now
+  (a revision when something changed); one kept, not incurred and missing from World's answer (the
+  schedule deleted, ended, its dates moved, the entity out of the role) is voided, and comes back if
+  World schedules it again. Once its date has come it is **incurred**: an obligation is added with its
+  key and reference, between the chart's entity and the counterparty for the first thing in the
+  other role, the arrangement as its context, notes naming the schedule and anyone else in that role
+  ("Jordan Lee and Priya Shah owe it together."). The counterparty is found by link
+  (`counterpartyFor`: the one linked to that thing; else one of the same name linked to nothing,
+  which takes the link; else a new one, linked, its name made unique). An incurred occurrence is
+  never changed again: an edited schedule keeps the obligations incurred or settled under it, and a
+  deleted obligation isn't made again. Without an amount, or with nobody in the other role, an
+  occurrence waits as an expected flow.
+- **When.** Each time World answers its arrangements (`world.ts` `arranged`): when the service becomes
+  available, when World says its subjects changed (`onServiceChange("subjects")`), when a render finds
+  the catalog stale, and on a new day (at local midnight, and on the first render after the day
+  changed). A change that moves which occurrences Money wants (a chart's entity, a new account or
+  its opening day, the currency) asks World again. Without World nothing is generated or voided:
+  what was generated stays.
+
 ## World
 
 World's `subjects` service (API 1.1 or later: `types` lists arrangements and happenings) names the
@@ -251,8 +316,9 @@ is optional (capabilities `services` and `services.changes`, both optional). `sr
 the catalog: `subjects.list { limit: 500, types: [thing, arrangement, happening], archived: true }`
 when the service becomes available (`onServiceState`), when World says its subjects changed
 (`onServiceChange`, ToolBelt 0.47 and later) and when a render finds it older than 30 seconds.
-With a provider at 1.4 or later it also asks `subjects.arrangements {}` for each arrangement's
-subject things, for suggestions. It draws again when the answer changed. Money sends World nothing of its own.
+With a provider at 1.4 or later it also asks `subjects.arrangements {}`: each arrangement's
+subject things, for suggestions, and its commitment schedules, which `arranged` brings expected
+flows and obligations in step with (above). It draws again when the answer or Money changed. Money sends World nothing of its own.
 
 The names World last gave the subjects Money links to are kept in `seen` (World's fields write it
 when a subject is chosen; a catalog answer refreshes those already there), so without World the
@@ -285,7 +351,8 @@ that account's balance and cleared balance; otherwise it counts entries, money i
   category with one portion), or for a transfer the `transfer` form and **Other side**. Then
   **Splits** (Add split, Split attribution; each split's Edit and Remove), **Attribution** when a
   posting has several portions or there are splits (each portion's Edit, Split off, Remove),
-  **Settles** (Settle obligation; each settlement's Remove), **Receipts** (Add receipt; Open, Show
+  **Settles** (Settle obligation; each settlement's Remove; while `suggested`, "Looks like it pays
+Jordan Lee · Rent, Dec 2026 (Harbor View lease): €2,000.00 due Dec 1, 2026." and Settle it), **Receipts** (Add receipt; Open, Show
   in Finder, Edit, Remove).
 
 **Accounts** (`screen:accounts`): the table `accounts`, Account, Kind, Cleared and Balance,
@@ -299,10 +366,17 @@ transactions, each opening it on Transactions; New transaction opens New transac
 category, In World, Transactions and Last used. Row action Delete asks first. The drawer: the
 `counterparty` form, its ten newest transactions and its obligations.
 
-**Obligations** (`screen:obligations`): the table `obligations`, Counterparty · reference,
-Direction, Due, Original, Outstanding and Status (overdue in red), soonest due first, grouped by
-chart. Filters: Status (without it, open, partly paid and overdue), Direction and Chart; the
-summary gives what's owed each way when one chart is in view. Row actions: Settle (S), Void or
+**Obligations** (`screen:obligations`): first, while there are any, the **Upcoming** card: the
+table `expected`, the expected flows still to come, soonest first: "Rent, Jan 2027: €2,000.00 from
+Jordan Lee & Priya Shah" (an estimate reads "about …" with a dashed mark), Context (the
+arrangement), Due and Amount (+ for money in); each drawer gives its amount and day, the term and
+arrangement, who pays or receives and what it is for. Read only: the schedule changes in World.
+Its description says when World isn't connected. A muted line names schedules in another
+currency. Then the table `obligations`, Counterparty · reference, Context, Direction, Due,
+Original, Outstanding and Status (overdue in red; an estimate's dashed mark), soonest due first,
+grouped by chart. Filters: Status (Upcoming and the obligations' statuses; without it, Upcoming,
+open, partly paid and overdue), Direction and Chart, applied to both tables; the summary gives
+what's owed each way when one chart is in view, and Upcoming's money in and out. Row actions: Settle (S), Void or
 Unvoid (revertible), Delete. New (N): Direction, Chart, Counterparty (free form), Reference,
 Amount, Due, Context, Notes. The drawer: the `obligation` form, Outstanding, Settlements and Adjustments in figures,
 **Settlements** (Settle: pick a transaction's cash posting and an amount; each Remove and Open),
@@ -335,7 +409,8 @@ fields), `world-things`, `world-contexts` and `world-arrangements` (World's ids)
 account, a chart, a category or a World subject by its label. Splits, portions, receipts,
 settlements, adjustments and documents are lists (`agent.lists`): agents run an item's action with
 row and item. Deletes and removals are `destructive` and always ask (removing a portion, which
-merges it into another, is `write`); Open and Show in Finder are `external`. Following links
+merges it into another, is `write`); Settle it (`settle-suggested`, a transaction's drawer while
+`suggested`) is `write`; Upcoming's rows have no actions; Open and Show in Finder are `external`. Following links
 between screens (`open-transaction`, `open-obligation`) is the person's only.
 
 ## Tests
@@ -347,11 +422,17 @@ ledger accounts, categories (defaults, groups, moves, deletes moving postings), 
 and their opening entries, balances, entries' checks, register edits, splits, transfers in one
 chart and across charts (the salary example), attribution sets (replacement, revisions, rescaling),
 counterparties, documents, obligations, settlements' capacity and adjustments.
+`test/schedules.test.ts`: reading World's answer defensively, shares on a day, occurrences (segments,
+keys, the horizon and the books start, the arrangement's end, once and variable schedules, a shared
+role), syncing (incurring, counterparties by link, idempotence), reconciling (incurred kept, future
+following, a deleted obligation not made again, voiding and coming back), estimates, settlement
+suggestions and the attribution a settlement gives.
 `test/plugin.test.ts` runs the plugin on the SDK's fake host with a fake World `subjects` service,
 checking every render against the declaration (`host.rejected`) and every message against the
 host's validators (`host.invalid`): every screen, drawers, dialogs and refusals, a typed new
 counterparty and its default category, the sign rule, World subjects and contexts (the suggestion,
-names kept without World, a change signal), splits and portions, both kinds of transfer, settling
+names kept without World, a change signal), World's schedules (Upcoming and obligations, Settle it,
+a rent change, without World, a new day, deletion, another currency), splits and portions, both kinds of transfer, settling
 from either side, Clear, Archive and Void with their reverts, Settings' currency, charts and
 ledger accounts, the map's effects, the vocabularies and the sandbox sample.
 `scripts/verify-package.ts` runs the built archive as ToolBelt does, adds an account and a

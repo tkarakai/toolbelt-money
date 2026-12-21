@@ -27,6 +27,8 @@ type Subject = { id: string; type: string; name: string; self?: boolean; about?:
 const subject = ({ about: _, ...s }: Subject) => ({ typeLabel: s.type, label: s.name, kind: "x", kindLabel: "X", icon: "circle", archived: false, self: false, screen: "things", ...s });
 const arrangement = (s: Subject) => ({ id: s.id, name: s.name, label: s.name, roles: [{ id: "r1", name: "Vehicle", participation: "subject", things: s.about ?? [] }, { id: "r2", name: "Lessor", participation: "participant", things: ["1"] }], terms: [] });
 let subjects: Subject[] = [];
+/** When set, `subjects.arrangements` answers these instead (arrangements with their roles and terms). */
+let details: unknown[] | undefined;
 const WORLD: Subject[] = [
 	{ id: "1", type: "thing", name: "Me", self: true },
 	{ id: "2", type: "thing", name: "Honda Civic" },
@@ -37,7 +39,7 @@ const WORLD: Subject[] = [
 const world = (api = "1.4.0"): FakeService => ({
 	state: { state: "available", provider: { id: "world", name: "World", version: "0.4.0", api } },
 	methods: {
-		arrangements: () => ({ arrangements: subjects.filter((s) => s.type === "arrangement").map(arrangement) }),
+		arrangements: () => ({ arrangements: details ?? subjects.filter((s) => s.type === "arrangement").map(arrangement) }),
 		list: () => ({ subjects: subjects.map(subject) }),
 		get: (p) => ({ subjects: subjects.filter((s) => (p as { ids: string[] }).ids.includes(s.id)).map(subject) }),
 	},
@@ -55,6 +57,7 @@ beforeEach(() => {
 	clock = Date.parse("2026-12-19T12:00:00");
 	opened = [];
 	subjects = [...WORLD];
+	details = undefined;
 });
 afterEach(() => {
 	// Every screen rendered in a test matched the declaration, and every message passed the host's checks.
@@ -790,6 +793,117 @@ test("World: the person's chart takes Me once; without World the screens keep th
 	expect(withMoney((m) => m.store.seen("2")?.name)).toBe("Honda Civic 2019");
 });
 
+// ── World's schedules ──
+
+/** The Harbor View lease as World answers it in detail: Me the landlord, two tenants, the flat, and its rent. */
+const LEASE_THINGS: Subject[] = [
+	{ id: "20", type: "thing", name: "Jordan Lee" },
+	{ id: "21", type: "thing", name: "Priya Shah" },
+	{ id: "30", type: "thing", name: "Harbor View flat" },
+	{ id: "50", type: "arrangement", name: "Harbor View lease", about: ["30"] },
+];
+const assigned = (role: string, things: string[]) => things.map((thing, i) => ({ id: `${role}${i}`, thing, thingLabel: LEASE_THINGS.find((t) => t.id === thing)?.name ?? "Me", from: "", to: "", share: null }));
+const rentFields = (amount: number) => ({ debtor: { role: "2", roleLabel: "Tenant", things: ["20", "21"] }, creditor: { role: "1", roleLabel: "Landlord", things: ["1"] }, variable: false, amount, estimate: null, currency: "USD", recurrence: { freq: "monthly", interval: 1 }, due: "2026-01-01" });
+const leaseDetail = (timeline: unknown[] | null = [{ from: "", until: "", fields: rentFields(200_000) }]) => ({
+	id: "50",
+	name: "Harbor View lease",
+	label: "Harbor View lease",
+	kind: "9",
+	kindLabel: "Lease",
+	starts: "2026-01-01",
+	renews: "",
+	ends: "",
+	ended: false,
+	screen: "arrangements",
+	roles: [
+		{ id: "1", name: "Landlord", participation: "participant", shares: false, owns: false, things: ["1"], assignments: assigned("1", ["1"]) },
+		{ id: "2", name: "Tenant", participation: "participant", shares: false, owns: false, things: ["20", "21"], assignments: assigned("2", ["20", "21"]) },
+		{ id: "3", name: "Property", participation: "subject", shares: false, owns: false, things: ["30"], assignments: assigned("3", ["30"]) },
+	],
+	terms: timeline ? [{ id: "100", type: "commitment-schedule", typeLabel: "Commitment schedule", name: "Rent", notes: "", reads: "", timeline }] : [],
+});
+const upcoming = () => walk(tree(O)).find((n) => n.type === "table" && n.id === "expected");
+
+test("World's schedules: expected flows on Obligations, obligations once due, a payment suggested and settled with its attribution", async () => {
+	subjects = [...WORLD, ...LEASE_THINGS];
+	details = [leaseDetail()];
+	await start(books);
+	await host!.idle();
+	// The books start on Nov 1: November's and December's rent are obligations, due and unpaid.
+	expect(table(O, "obligations").rows.map(plain)).toEqual([
+		{ title: "Jordan Lee · Rent, Nov 2026", context: "Harbor View lease", direction: "Owed to us", due: "Nov 1, 2026", amount: "$2,000.00", outstanding: "$2,000.00", status: "Overdue" },
+		{ title: "Jordan Lee · Rent, Dec 2026", context: "Harbor View lease", direction: "Owed to us", due: "Dec 1, 2026", amount: "$2,000.00", outstanding: "$2,000.00", status: "Overdue" },
+	]);
+	expect(upcoming().rows.map(plain)).toEqual([
+		{ title: "Rent, Jan 2027: $2,000.00 from Jordan Lee & Priya Shah", context: "Harbor View lease", due: "Jan 1, 2027", amount: "+$2,000.00" },
+		{ title: "Rent, Feb 2027: $2,000.00 from Jordan Lee & Priya Shah", context: "Harbor View lease", due: "Feb 1, 2027", amount: "+$2,000.00" },
+		{ title: "Rent, Mar 2027: $2,000.00 from Jordan Lee & Priya Shah", context: "Harbor View lease", due: "Mar 1, 2027", amount: "+$2,000.00" },
+	]);
+	expect(withMoney((m) => m.counterpartyNamed("Jordan Lee")?.subject)).toBe("20");
+	// Jordan pays December's rent: the drawer suggests it, and Settle it settles it and attributes the payment.
+	await event(T, "new-transaction", {});
+	await draft(T, "transaction-draft", "counterparty", "Jordan Lee");
+	await draft(T, "transaction-draft", "amount", "+2000");
+	await draft(T, "transaction-draft", "date", "2026-12-02");
+	await event(T, "save-transaction", { dialog: "transaction-new" });
+	const pay = () => row(T, "Jordan Lee");
+	expect(card(pay().pane, "Settles").actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-transaction"]);
+	expect(card(pay().pane, "Settles").children[0].text).toBe("Looks like it pays Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1, 2026.");
+	const settled = await event(T, "settle-suggested", { rowId: pay().id });
+	expect(settled.error).toBeUndefined();
+	expect(settled.records).toMatchObject([{ field: "Settles", to: "Jordan Lee · Rent, Dec 2026 $2,000.00" }, { field: "Attribution", to: "Harbor View flat · Harbor View lease" }]);
+	expect(card(pay().pane, "Settles").actions.map((a: any) => a.id)).toEqual(["settle-transaction"]);
+	expect(withMoney((m) => m.portions(Number(pay().id), 2))).toMatchObject([{ subject: "30", context: "50", unclassified: false }]);
+	expect(table(O, "obligations").rows.map((r: any) => text(r.cells.title))).toEqual(["Jordan Lee · Rent, Nov 2026"]);
+	// World raises the rent from Feb 1: the incurred months stay, the future ones follow.
+	details = [leaseDetail([{ from: "", until: "2027-02-01", fields: rentFields(200_000) }, { from: "2027-02-01", until: "", fields: rentFields(210_000) }])];
+	await host!.serviceChange("subjects", { ids: ["50"] });
+	await host!.idle();
+	expect(upcoming().rows.map((r: any) => text(r.cells.amount))).toEqual(["+$2,000.00", "+$2,100.00", "+$2,100.00"]);
+	expect(withMoney((m) => m.obligations().map((o) => o.amount))).toEqual([200_000, 200_000]);
+	// Without World, what was generated stays, as last seen.
+	host!.close();
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock, locale: () => "en-US" }), {});
+	await host.hello(CAPS.filter((c) => c !== "services" && c !== "services.changes"));
+	await host.open(O);
+	expect(upcoming().rows).toHaveLength(3);
+	expect(walk(tree(O)).find((n) => n.type === "card" && n.id === "upcoming").description).toContain("World isn't connected");
+	host.close();
+	// A new day with World: January's rent comes due, once; then World deletes the schedule, and the rest is void.
+	clock = Date.parse("2027-01-02T09:00:00");
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock, locale: () => "en-US" }), { services: { subjects: world() } });
+	await host.hello(CAPS);
+	await host.open(O);
+	await host.idle();
+	expect(table(O, "obligations").rows.map((r: any) => text(r.cells.title))).toEqual(["Jordan Lee · Rent, Nov 2026", "Jordan Lee · Rent, Jan 2027"]);
+	details = [leaseDetail(null)];
+	await host.serviceChange("subjects", { ids: ["50"] });
+	await host.idle();
+	expect(upcoming()).toBeUndefined();
+	expect(withMoney((m) => m.obligations().map((o) => o.reference))).toEqual(["Rent, Nov 2026", "Rent, Dec 2026", "Rent, Jan 2027"]);
+});
+
+test("a schedule in another currency is named, not used; the Status filter's Upcoming shows only expected flows", async () => {
+	subjects = [...WORLD, ...LEASE_THINGS];
+	details = [{ ...leaseDetail(), terms: [{ ...leaseDetail().terms[0], timeline: [{ from: "", until: "", fields: { ...rentFields(200_000), currency: "EUR" } }] }] }];
+	await start(books);
+	await host!.idle();
+	expect(upcoming()).toBeUndefined();
+	expect(walk(tree(O)).some((n) => n.type === "text" && n.text === "Not shown: Rent (Harbor View lease) is in another currency than USD.")).toBe(true);
+	details = [leaseDetail()];
+	await host!.serviceChange("subjects", { all: true });
+	await host!.idle();
+	await host!.setView(O, PERSON, { filters: { status: ["upcoming"] } });
+	expect(upcoming().rows).toHaveLength(3);
+	expect(table(O, "obligations").rows).toEqual([]);
+	// The day changes while Money runs: the next render asks World again, and January's rent comes due.
+	clock = Date.parse("2027-01-02T09:00:00");
+	await host!.setView(O, PERSON, { filters: { status: [] } });
+	await host!.idle();
+	expect(table(O, "obligations").rows.map((r: any) => text(r.cells.title))).toContain("Jordan Lee · Rent, Jan 2027");
+	expect(upcoming().rows.map((r: any) => text(r.cells.due))).toEqual(["Feb 1, 2027", "Mar 1, 2027", "Apr 1, 2027"]);
+});
+
 // ── Sandbox, hosts and the map ──
 
 test("a sandboxed profile starts with the fictional sample once; receipts only say what they'd open", async () => {
@@ -821,7 +935,7 @@ test("hosts without history or list links get drawers without them", async () =>
 test("the map: openers are view, Saves write, deletes are destructive, documents open outside", () => {
 	const actions = ui.declarations.actions as Record<string, { effect: string; agent?: boolean }>;
 	for (const [id, a] of Object.entries(actions)) {
-		if (id.startsWith("save-") || id.startsWith("move-") || ["clear", "unclear", "archive", "unarchive", "void", "unvoid"].includes(id)) expect([id, a.effect]).toEqual([id, "write"]);
+		if (id.startsWith("save-") || id.startsWith("move-") || ["clear", "unclear", "archive", "unarchive", "void", "unvoid", "settle-suggested"].includes(id)) expect([id, a.effect]).toEqual([id, "write"]);
 		// Removing a portion merges it into another: nothing is lost.
 		else if (id === "remove-portion") expect(a.effect).toBe("write");
 		// It opens the dialog that asks where its postings go.

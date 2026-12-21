@@ -8,7 +8,8 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { checkDate, checkNotes, currencyOf, DEFAULT_CURRENCY, dateWords, defaultCurrency, listWords, localDate, MAX_AMOUNT, tidyName, type Currency } from "./amounts";
-import { ACCOUNT_KIND_LABELS, LEDGER_TYPE_LABELS, N, SYSTEM_LEDGER_NAMES } from "./labels";
+import { ACCOUNT_KIND_LABELS, L, LEDGER_TYPE_LABELS, N, SYSTEM_LEDGER_NAMES } from "./labels";
+import type { Occurrence } from "./schedules";
 import { Invalid, type Current, type Store } from "./store";
 
 export * from "./amounts";
@@ -154,10 +155,11 @@ export type Party = { kind: "entity" } | { kind: "counterparty"; id: number };
 /**
  * A monetary obligation in a chart: who owes (`debtor`) whom (`creditor`), one of them the chart's
  * reporting entity; when it is due; the original amount; an optional context in World;
- * `occurrence`, the schedule/version/period key of an obligation a schedule generated (later).
- * Outstanding and status are derived, never kept.
+ * `occurrence`, the key of the schedule occurrence it was incurred from (`world:<term>:<date>`);
+ * `estimate`, set while its amount is a variable schedule's estimate (until the person changes
+ * the amount). Outstanding and status are derived, never kept.
  */
-export type ObligationState = { chart: number; creditor: Party; debtor: Party; reference: string; due: string; amount: number; context: string | null; contextName: string; notes: string; void: boolean; occurrence: string | null };
+export type ObligationState = { chart: number; creditor: Party; debtor: Party; reference: string; due: string; amount: number; context: string | null; contextName: string; notes: string; void: boolean; occurrence: string | null; estimate?: boolean };
 export type Obligation = Current<ObligationState>;
 export const OBLIGATION = "obligation";
 /** A settlement: part of an obligation paid by a cash posting (an entry's posting on a financial account). */
@@ -168,8 +170,44 @@ export const SETTLEMENT = "settlement";
 export type AdjustmentState = { obligation: number; amount: number; date: string; reason: string };
 export type Adjustment = Current<AdjustmentState>;
 export const ADJUSTMENT = "adjustment";
-export type ObligationStatus = "open" | "partly" | "paid" | "overdue" | "void";
 export type Direction = "receivable" | "payable";
+export type ObligationStatus = "open" | "partly" | "paid" | "overdue" | "void";
+/**
+ * An expected flow (LifeOR2 §13): one occurrence of a World commitment schedule for one chart, kept
+ * by its stable key (`occurrence`, the term and the date). Before its date it is predicted cash: its
+ * date, amount (null: a variable amount without an estimate), direction, the arrangement and term
+ * it comes from, who is in the other role (`parties`, the first being the counterparty) and what it
+ * is for (`subject`). Once due it is incurred: `obligation` names the monetary obligation it became,
+ * and nothing changes it again. `void` marks one World no longer schedules (deleted, ended, changed).
+ */
+export type ExpectedState = {
+	chart: number;
+	occurrence: string;
+	term: string;
+	termName: string;
+	arrangement: string;
+	arrangementName: string;
+	reference: string;
+	date: string;
+	amount: number | null;
+	estimate: boolean;
+	direction: Direction;
+	parties: { id: string; name: string }[];
+	subject: string | null;
+	subjectName: string;
+	obligation: number | null;
+	void: boolean;
+};
+export type Expected = Current<ExpectedState>;
+export const EXPECTED = "expected";
+/** How many days ahead expected flows reach. */
+export const HORIZON_DAYS = 90;
+/** A suggested settlement: the payment's day within this many days of the due day. */
+export const MATCH_DAYS = 20;
+/** …and its amount within this part of what's outstanding (a variable schedule's estimate: `MATCH_ESTIMATE`). */
+export const MATCH_TOLERANCE = 0.1;
+export const MATCH_ESTIMATE = 0.3;
+
 
 // ── paths ───────────────────────────────────────────────────────────────
 
@@ -1395,6 +1433,7 @@ export class Money {
 		checkWorldId(f.context, `The ${N.Context.toLowerCase()}`);
 		checkNotes(f.notes);
 		if (f.occurrence !== null && (typeof f.occurrence !== "string" || !f.occurrence || f.occurrence.length > 200)) throw new Invalid("An occurrence key is text of at most 200 characters.");
+		if (f.estimate !== undefined && typeof f.estimate !== "boolean") throw new Invalid("An estimate is true or false.");
 	}
 
 	addObligation(f: Pick<ObligationState, "chart" | "creditor" | "debtor" | "due" | "amount"> & Partial<ObligationState>): Obligation {
@@ -1408,6 +1447,8 @@ export class Money {
 		const before = this.obligation(id);
 		if (!before) return undefined;
 		const next: ObligationState = { ...stateOf(before), ...patch };
+		// The person's amount replaces a variable schedule's estimate.
+		if (before.estimate && patch.amount !== undefined && patch.amount !== before.amount) next.estimate = false;
 		this.checkObligation(next);
 		const settled = this.settledOf(id);
 		if (settled && (next.chart !== before.chart || this.direction(next) !== this.direction(before))) throw new Invalid(`It has ${N.settlement}s: its ${N.chart} and direction stay.`);
@@ -1537,6 +1578,191 @@ export class Money {
 		const o = a && this.obligation(a.obligation);
 		if (a && o && this.outstanding(o) - a.amount < 0) throw new Invalid(`Without it, more would be settled than owed: remove a ${N.settlement} first.`);
 		return this.store.delete<AdjustmentState>(ADJUSTMENT, id);
+	}
+
+	// ── schedules: expected flows and the obligations they become ──
+
+	/** The first day of a chart's books: its earliest financial account's opening day; undefined without accounts. */
+	booksStart(chart: number): string | undefined {
+		return this.accounts()
+			.filter((a) => a.chart === chart)
+			.map((a) => a.opened)
+			.sort()[0];
+	}
+
+	/** Every expected flow kept, soonest first. */
+	expectedFlows(): Expected[] {
+		return this.store.all<ExpectedState>(EXPECTED).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+	}
+
+	/** The expected flows still to come: neither void nor incurred, soonest first. */
+	upcoming(): Expected[] {
+		return this.expectedFlows().filter((e) => !e.void && e.obligation === null);
+	}
+
+	/** The expected flow an obligation was incurred from, if a schedule made it. */
+	expectedOf(obligation: number): Expected | undefined {
+		return this.store.all<ExpectedState>(EXPECTED).find((e) => e.obligation === obligation);
+	}
+
+	/**
+	 * The counterparty for a World thing: the one linked to it; else one of the same name not linked
+	 * to anything yet, which takes the link; else a new one, linked, its name made unique.
+	 */
+	counterpartyFor(thing: { id: string; name: string }): Counterparty {
+		checkWorldId(thing.id, "That");
+		const linked = this.counterparties().find((c) => c.subject === thing.id);
+		if (linked) return linked;
+		const name = thing.name.replace(/\s+/g, " ").trim().slice(0, 190) || `World ${thing.id}`;
+		const named = this.counterpartyNamed(name);
+		if (named && named.subject === null) return this.changeCounterparty(named.id, { subject: thing.id, subjectName: thing.name })!.after;
+		let unique = name;
+		for (let n = 2; this.counterpartyNamed(unique); n++) unique = `${name} (${n})`;
+		return this.addCounterparty({ name: unique, subject: thing.id, subjectName: thing.name });
+	}
+
+	/**
+	 * Keeps the expected flows and obligations in step with World's schedules (`occurrences`, every
+	 * occurrence World's answer gives from each chart's books start to the horizon). Idempotent: run
+	 * it again on the same answer and nothing changes.
+	 *
+	 * - An occurrence not kept yet is added; one kept and not incurred takes World's date, amount and
+	 *   parties now (a new revision only when something changed).
+	 * - Once its date has come (today or earlier), it is incurred: a monetary obligation is added with
+	 *   its key, between the chart's entity and the counterparty linked to the first thing in the
+	 *   other role (`counterpartyFor`), the arrangement as its context. A variable amount uses its
+	 *   estimate, marked so; without an estimate, or with nobody in the other role, it waits.
+	 * - An incurred occurrence is never changed again, whatever World says later, and its
+	 *   obligation is never made twice, even after the person deletes it.
+	 * - An occurrence kept, not incurred and no longer in World's answer is voided.
+	 */
+	syncSchedules(occurrences: Occurrence[], today = this.today()): { added: number; changed: number; voided: number; incurred: Obligation[] } {
+		return this.store.transaction(() => {
+			const kept = new Map(this.store.all<ExpectedState>(EXPECTED).map((e) => [`${e.chart}\n${e.occurrence}`, e]));
+			const seen = new Set<string>();
+			const out = { added: 0, changed: 0, voided: 0, incurred: [] as Obligation[] };
+			for (const o of occurrences) {
+				const k = `${o.chart}\n${o.key}`;
+				if (seen.has(k) || !this.chart(o.chart)) continue;
+				seen.add(k);
+				const before = kept.get(k);
+				if (before && before.obligation !== null) continue;
+				const state: ExpectedState = {
+					chart: o.chart,
+					occurrence: o.key,
+					term: o.term,
+					termName: o.termName.slice(0, 200),
+					arrangement: o.arrangement,
+					arrangementName: o.arrangementName.slice(0, 200),
+					reference: o.reference.slice(0, 200),
+					date: o.date,
+					amount: o.amount,
+					estimate: o.estimate,
+					direction: o.direction,
+					parties: o.parties.slice(0, 50).map((p) => ({ id: p.id, name: p.name.slice(0, 200) })),
+					subject: o.subject?.id ?? null,
+					subjectName: o.subject?.name.slice(0, 200) ?? "",
+					obligation: null,
+					void: false,
+				};
+				if (o.date <= today && o.amount !== null && o.amount <= MAX_AMOUNT && state.parties.length) {
+					const party: Party = { kind: "counterparty", id: this.counterpartyFor(state.parties[0]).id };
+					const names = state.parties.map((p) => p.name);
+					const ob = this.addObligation({
+						chart: o.chart,
+						creditor: o.direction === "receivable" ? { kind: "entity" } : party,
+						debtor: o.direction === "receivable" ? party : { kind: "entity" },
+						reference: state.reference,
+						due: o.date,
+						amount: o.amount,
+						context: o.arrangement,
+						contextName: state.arrangementName,
+						notes: [L.fromSchedule(state.arrangementName, state.termName), names.length > 1 ? L.together(names, o.direction) : ""].filter(Boolean).join(" "),
+						occurrence: o.key,
+						...(o.estimate && { estimate: true }),
+					});
+					state.obligation = ob.id;
+					out.incurred.push(ob);
+				}
+				if (before) {
+					const r = this.store.change<ExpectedState>(EXPECTED, before.id, state, this.now(), o.date);
+					if (r && r.before !== r.after) out.changed++;
+				} else {
+					this.store.add<ExpectedState>(EXPECTED, state, this.now(), o.date);
+					out.added++;
+				}
+			}
+			for (const [k, e] of kept) {
+				if (seen.has(k) || e.obligation !== null || e.void) continue;
+				this.store.change<ExpectedState>(EXPECTED, e.id, { void: true }, this.now());
+				out.voided++;
+			}
+			return out;
+		});
+	}
+
+	/**
+	 * The open obligation a transaction most likely settles, for the person to confirm: one of its
+	 * cash postings with something left to apply, in the obligation's chart and direction, its day
+	 * within `MATCH_DAYS` of the due day and its amount within `MATCH_TOLERANCE` of what's
+	 * outstanding (`MATCH_ESTIMATE` for an estimate), with the same counterparty (or one linked to a
+	 * World thing in the schedule's other role), or, without a counterparty, on the account that
+	 * settled the same counterparty's obligations before. The nearest day, then amount, wins. None
+	 * for an entry that settles something already.
+	 */
+	suggestSettlement(e: Entry, open = this.obligations().filter((o) => !o.void && this.outstanding(o) > 0)): { obligation: Obligation; posting: Posting } | undefined {
+		if (e.opening !== null || this.settlementsOfEntry(e.id).length) return undefined;
+		const byLedger = this.accountsByLedger();
+		const cash = this.cashPostings(e, byLedger);
+		if (!cash.length || !open.length) return undefined;
+		const from = e.counterparty !== null ? this.counterparty(e.counterparty) : undefined;
+		const days = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000;
+		let best: { obligation: Obligation; posting: Posting; score: [number, number] } | undefined;
+		for (const o of open) {
+			const want = this.direction(o) === "receivable" ? 1 : -1;
+			if (days(e.date, o.due) > MATCH_DAYS) continue;
+			const counterparty = this.counterpartyOf(o);
+			const expected = o.occurrence !== null ? this.expectedOf(o.id) : undefined;
+			const things = new Set([this.counterparty(counterparty)?.subject, ...(expected?.parties.map((p) => p.id) ?? [])].filter((x): x is string => !!x));
+			const outstanding = this.outstanding(o);
+			for (const c of cash) {
+				if (c.account.chart !== o.chart || sign(c.posting.amount) !== want) continue;
+				const capacity = this.capacity(e.id, c.posting.key);
+				const diff = Math.abs(capacity - outstanding);
+				if (capacity <= 0 || diff > outstanding * (o.estimate ? MATCH_ESTIMATE : MATCH_TOLERANCE)) continue;
+				const party = from ? from.id === counterparty || (from.subject !== null && things.has(from.subject)) : this.settledThrough(counterparty, c.account.ledger);
+				if (!party) continue;
+				const score: [number, number] = [days(e.date, o.due), diff];
+				if (!best || score[0] < best.score[0] || (score[0] === best.score[0] && score[1] < best.score[1])) best = { obligation: o, posting: c.posting, score };
+			}
+		}
+		return best && { obligation: best.obligation, posting: best.posting };
+	}
+
+	/** Whether a counterparty's obligations were settled through a ledger account before. */
+	private settledThrough(counterparty: number, ledger: number): boolean {
+		const theirs = new Set(this.obligationsWith(counterparty).map((o) => o.id));
+		return this.store.all<SettlementState>(SETTLEMENT).some((s) => theirs.has(s.obligation) && this.entry(s.entry)?.postings.find((p) => p.key === s.posting)?.ledger === ledger);
+	}
+
+	/**
+	 * After a settlement: the settling entry's one income or expense posting in the obligation's
+	 * chart, if nobody has attributed it yet, is attributed to the obligation's context (the
+	 * arrangement) and the subject it is for (a schedule's subject thing). Reviewed attributions
+	 * are never changed.
+	 */
+	attributeToObligation(entry: number, o: Obligation, subject: { id: string; name: string } | null = null) {
+		const e = this.entry(entry);
+		if (!e || o.context === null) return undefined;
+		const cats = e.postings.filter((p) => {
+			const l = this.ledger(p.ledger);
+			return !!l && isCategoryType(l.type) && l.chart === o.chart;
+		});
+		if (cats.length !== 1) return undefined;
+		const p = cats[0];
+		const portions = this.portions(e.id, p.key);
+		if (portions.length !== 1 || !portions[0].unclassified) return undefined;
+		return this.replaceAttribution(e.id, p.key, [{ amount: p.amount, subject: subject?.id ?? null, subjectName: subject?.name ?? "", context: o.context, contextName: o.contextName, unclassified: false }]);
 	}
 }
 
