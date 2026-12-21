@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.1.1 — 2026-12-21
 - New journal entry and Transfer offer only open financial accounts; an archived one is refused in words, while an entry already on one still shows it. Choosing one account for both From and To says so and keeps Save disabled.
 - Settling a monetary obligation (Settle it, or either Settle dialog) and removing a settlement can be reverted from History, with the attribution Settle it set; a revert reverts too.
 - Agents' approvals say what a change does and how much: New journal entry (who, amount, account, date, ledger account, a new counterparty), Transfer (from, to, amount), Settle ("Jordan Lee · Rent, Dec 2026", settled with "$2,000.00 of the Dec 2, 2026 payment into Everyday checking", what stays outstanding), Remove settlement, Void, Restore and Delete (what goes with it).
