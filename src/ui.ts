@@ -408,7 +408,7 @@ function settlesCard(n: Names, s: Seen, ctx: Context, facts: ReturnType<typeof f
 	return {
 		type: "card",
 		title: L.settles,
-		actions: [...(hit ? [ui.action("settle-suggested")] : []), ui.action("settle-transaction")],
+		actions: [...(hit ? [ui.action("settle-suggested", undefined, { primary: true })] : []), ui.action("settle-transaction")],
 		children: o
 			? [{ type: "text", text: typed.text([`${L.suggested} ${n.m.obligationTitle(o)}${o.context !== null ? ` (${n.w.name(o.context, o.contextName)})` : ""}: `, amount(n.m.outstanding(o), n.cur(o.chart)), ` ${L.due.toLowerCase()} `, day(o.due), "."]) }]
 			: !list.length
@@ -561,11 +561,12 @@ function transferDialog(d: TransferDraft, n: Names) {
 	const cross = from && to && from.chart !== to.chart;
 	const otherCurrency = from && to && n.cur(from.chart) !== n.cur(to.chart);
 	return ui.dialog("transfer-new", {
-		submit: { label: L.save },
+		// Between currencies the description says why, once; Save waits for a pair it can move.
+		submit: { label: L.save, ...(otherCurrency && { disabled: true }) },
 		...(otherCurrency
 			? { description: `${from.name} is in ${n.cur(from.chart)}, ${to.name} in ${n.cur(to.chart)}: moving money between currencies comes later.` }
 			: cross && { description: `Between ${chartName(n, from.chart)} and ${chartName(n, to.chart)}: each books it as Between charts. Change that in its drawer (a salary: Salaries and Salary).` }),
-		children: [...errorText(d.error), ui.form("transfer-draft", { values: { from: d.from, to: d.to, amount: moneyValue(d.amount, draftCurrency(n, d.from)), date: d.date, notes: d.notes }, fields: { amount: { currency: draftCurrency(n, d.from), autofocus: true }, notes: { markdown: true } } })],
+		children: [...(otherCurrency ? [] : errorText(d.error)), ui.form("transfer-draft", { values: { from: d.from, to: d.to, amount: moneyValue(d.amount, draftCurrency(n, d.from)), date: d.date, notes: d.notes }, fields: { amount: { currency: draftCurrency(n, d.from), autofocus: true }, notes: { markdown: true } } })],
 	});
 }
 
@@ -750,8 +751,8 @@ export function transactionsPage(n: Names, view: View, ctx: Context, draft: Draf
 					{ key: "counterparty", title: L.counterparty, grow: true, minWidth: 150 },
 					{ key: "account", title: L.account, width: 150, optional: true, priority: 10 },
 					{ key: "date", title: L.date, width: 108, priority: 5 },
-					{ key: "amount", title: L.amount, align: "right", width: 116, priority: 1 },
-					...(running ? [{ key: "balance", title: L.balance, align: "right" as const, width: 116, optional: true, priority: 7 }] : []),
+					{ key: "amount", title: L.amount, align: "right", width: 136, priority: 1 },
+					...(running ? [{ key: "balance", title: L.balance, align: "right" as const, width: 136, optional: true, priority: 7 }] : []),
 				],
 				actions: ui.rowActions("transactions"),
 				rows: shown.map((s) => transactionRow(n, s, ctx, monthOf.get(s.entry.date.slice(0, 7))!, running, receipts.get(s.entry.id) ?? 0)),
@@ -880,8 +881,8 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 				id: "accounts",
 				columns: [
 					{ key: "name", title: L.account, grow: true, minWidth: 160 },
-					{ key: "cleared", title: L.cleared, align: "right", width: 124, optional: true, priority: 5 },
-					{ key: "balance", title: L.balance, align: "right", width: 124, priority: 1 },
+					{ key: "cleared", title: L.cleared, align: "right", width: 136, optional: true, priority: 5 },
+					{ key: "balance", title: L.balance, align: "right", width: 136, priority: 1 },
 				],
 				actions: ui.rowActions("accounts"),
 				rows: shown.map((a) => accountRow(n, a, ctx, balances, archived ? undefined : chartTotal.get(a.chart))),
@@ -1122,24 +1123,34 @@ function adjustmentDialog(d: AdjustmentDraft, n: Names) {
 	});
 }
 
-/** An expected flow as it reads: "Rent, Jan 2027: €1,200.00 to Mr. Kovacs". */
-export function expectedTitle(n: Names, e: Expected): TypedValue {
+/** An expected flow's title, as an obligation's reads: its other party, then the reference ("Jordan Lee & Priya Shah · Rent, Jan 2027"). */
+export function expectedTitle(n: Names, e: Expected): string {
 	const party = e.parties.length ? e.parties.map((p) => n.w.name(p.id, p.name)).join(" & ") : L.nobody;
-	return L.expectedTitle(e.reference, e.amount === null ? L.noAmount : amount(e.amount, n.cur(e.chart)), e.direction, party, e.estimate && e.amount !== null);
+	return `${party} · ${e.reference}`;
 }
 
+/** An expected flow, in the Monetary obligations table's last group: read only, not owed yet. */
 function expectedRow(n: Names, e: Expected): Row {
 	const arrangement = n.w.name(e.arrangement, e.arrangementName);
 	const facts = expectedFacts(e);
 	const code = n.cur(e.chart);
-	return ui.row("expected", {
+	const value = e.amount === null ? null : amount(e.amount, code);
+	return ui.row("obligations", {
 		id: String(e.id),
-		...(n.charts.size > 1 && { group: [{ id: String(e.chart), label: chartName(n, e.chart), icon: "book-open" }] }),
+		group: [{ id: "expected", label: L.expectedGroup(HORIZON_DAYS), icon: "calendar-clock" }],
 		facts,
 		cells: {
-			title: { text: expectedTitle(n, e), sub: arrangement, icon: e.direction === "receivable" ? "arrow-down-left" : "arrow-up-right", ...(e.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }) },
-			due: { text: day(e.date), sub: dueWords(e.date, n.m.today()) },
-			amount: e.amount === null ? muted("—") : { text: signed(e.direction === "receivable" ? e.amount : -e.amount, code), ...(e.direction === "receivable" && { tone: "success" as const }) },
+			title: {
+				text: expectedTitle(n, e),
+				sub: [DIRECTION_LABELS[e.direction], dueWords(e.date, n.m.today()), arrangement, ...(n.charts.size > 1 ? [chartName(n, e.chart)] : [])].join(" · "),
+				icon: e.direction === "receivable" ? "arrow-down-left" : "arrow-up-right",
+				...(e.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }),
+			},
+			due: day(e.date),
+			amount: value ?? muted("—"),
+			// Nothing is owed yet: the amount it will claim, quiet, so a phone (which keeps this column) still shows it.
+			outstanding: value === null ? muted("—") : { text: value, tone: "muted" as const },
+			status: muted(L.expectedStatus),
 		},
 		pane: [
 			{
@@ -1211,11 +1222,17 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 	const expectedOut = new Map<string, number>();
 	for (const e of upcoming) if (e.amount !== null) add(e.direction === "receivable" ? expectedIn : expectedOut, n.cur(e.chart), e.direction === "receivable" ? e.amount : -e.amount);
 	// Each urgency group's outstanding, in its header, when the group is in one currency.
+	// Money owed to the person and money they owe are never added together: a group that holds both has no total.
 	const groupTotals = new Map<Urgency, Map<string, number>>();
-	for (const o of shown) add(groupTotals.get(urgency.get(o.id)!) ?? (groupTotals.set(urgency.get(o.id)!, new Map()), groupTotals.get(urgency.get(o.id)!)!), n.cur(o.chart), m.outstanding(o));
+	const groupWays = new Map<Urgency, Set<string>>();
+	for (const o of shown) {
+		const u = urgency.get(o.id)!;
+		add(groupTotals.get(u) ?? (groupTotals.set(u, new Map()), groupTotals.get(u)!), n.cur(o.chart), m.outstanding(o));
+		(groupWays.get(u) ?? (groupWays.set(u, new Set()), groupWays.get(u)!)).add(m.direction(o));
+	}
 	const groupOf = (u: Urgency) => {
 		const totals = groupTotals.get(u);
-		return { id: u, label: L.urgency[u], ...(totals?.size === 1 && (u === "overdue" || u === "soon" || u === "later") && { total: amount([...totals.values()][0], [...totals.keys()][0]) }) };
+		return { id: u, label: L.urgency[u], ...(totals?.size === 1 && groupWays.get(u)?.size === 1 && (u === "overdue" || u === "soon" || u === "later") && { total: amount([...totals.values()][0], [...totals.keys()][0]) }) };
 	};
 	const skipped = n.otherCurrency.filter((x) => !charts.length || charts.includes(String(x.chart)));
 	return {
@@ -1241,38 +1258,22 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 				columns: [
 					{ key: "title", title: L.obligation, grow: true, minWidth: 150 },
 					{ key: "due", title: L.due, width: 128, priority: 5 },
-					{ key: "amount", title: L.original, align: "right", width: 116, optional: true, priority: 9 },
-					{ key: "outstanding", title: L.outstanding, align: "right", width: 116, priority: 1 },
+					{ key: "amount", title: L.original, align: "right", width: 124, optional: true, priority: 9 },
+					{ key: "outstanding", title: L.outstanding, align: "right", width: 124, priority: 1 },
 					{ key: "status", title: L.status, width: 116, optional: true, priority: 8 },
 				],
 				actions: ui.rowActions("obligations"),
-				rows: shown.map((o) => obligationRow(n, o, ctx, groupOf(urgency.get(o.id)!))),
+				// Settled and void (shown only by the Status filter) stay after what's still to come.
+				rows: [
+					...shown.filter((o) => !["paid", "void"].includes(urgency.get(o.id)!)).map((o) => obligationRow(n, o, ctx, groupOf(urgency.get(o.id)!))),
+					...upcoming.map((e) => expectedRow(n, e)),
+					...shown.filter((o) => ["paid", "void"].includes(urgency.get(o.id)!)).map((o) => obligationRow(n, o, ctx, groupOf(urgency.get(o.id)!))),
+				],
 				empty: filtered
 					? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" }
 					: { title: "Nothing owed", description: `Invoices you sent and bills you received wait here until they're settled. Press N to add one; the Status filter shows settled and void ones.${upcoming.length ? "" : " With World, its commitment schedules (rent, premiums) come here when due."}`, icon: "badge-check" },
 			},
-			...(upcoming.length
-				? [
-						{
-							type: "card",
-							id: "upcoming",
-							title: L.upcoming,
-							description: `What World's commitment schedules predict for the next ${HORIZON_DAYS} days${n.w.connected() ? "" : ", as last seen: World isn't connected"}. Each becomes a ${N.obligation} on its day.`,
-							children: [
-								{
-									type: "table",
-									id: "expected",
-									columns: [
-										{ key: "title", title: N.Expected, grow: true, minWidth: 150 },
-										{ key: "due", title: L.due, width: 128, priority: 5 },
-										{ key: "amount", title: L.amount, align: "right", width: 116, priority: 1 },
-									],
-									rows: upcoming.map((e) => expectedRow(n, e)),
-								},
-							],
-						} satisfies Node,
-					]
-				: []),
+			...(upcoming.length && !n.w.connected() ? [{ type: "text", text: L.expectedAsLastSeen, tone: "muted" } satisfies Node] : []),
 			...skipped.map((x) => ({ type: "text", text: L.otherCurrency(`${x.term} (${x.arrangement})`, x.currency, chartName(n, x.chart), n.cur(x.chart)), tone: "muted" }) satisfies Node),
 		],
 		...(draft?.dialog === "obligation-new" && { dialog: obligationDialog(draft, n) }),

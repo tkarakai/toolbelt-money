@@ -3,7 +3,6 @@
 // nouns messages use. Screens use LifeOR2's names (docs/architecture.md, "Glossary"): journal
 // entries, ledger accounts (income and expense ones too), financial accounts, postings, monetary
 // obligations. The manifest's screen titles (toolbelt.json) repeat `SCREENS`: change both.
-import type { TypedValue } from "@toolbelt/sdk";
 
 const listOf = (items: string[]) => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
@@ -93,7 +92,7 @@ export const ACCOUNT_KIND_LABELS = {
 /** What a monetary obligation is from the reporting entity's side, and its derived status. */
 export const DIRECTION_LABELS = { receivable: "Receivable", payable: "Payable" } as const;
 export const STATUS_LABELS = { open: "Open", partly: "Partly settled", paid: "Settled", overdue: "Overdue", void: "Void" } as const;
-/** The Status filter's option for expected flows (the Expected flows table). */
+/** The Status filter's option for expected flows (the Monetary obligations table's last group). */
 export const UPCOMING_LABEL = N.Expecteds;
 
 /** The names of the system ledger accounts every chart of accounts has (renamable). */
@@ -217,11 +216,11 @@ export const L = {
 	expectedOut: "Expected out",
 	/** The groups of Monetary obligations, by how soon they're due. */
 	urgency: { overdue: "Overdue", soon: "Next 7 days", later: "Later", paid: "Settled", void: "Void" },
-	expectedTitle: (reference: string, amount: string | TypedValue, direction: "receivable" | "payable", party: string, estimate: boolean): TypedValue => ({
-		typed: "text",
-		parts: [`${reference}: ${estimate ? "about " : ""}`, amount, ` ${direction === "receivable" ? "from" : "to"} ${party}`],
-	}),
-	noAmount: "a variable amount",
+	/** An expected flow's Status cell: not owed yet. */
+	expectedStatus: "Expected",
+	/** The Monetary obligations table's last group. */
+	expectedGroup: (days: number) => `${N.Expecteds} · next ${days} days`,
+	expectedAsLastSeen: `${N.Expecteds} as last seen: World isn't connected.`,
 	nobody: "nobody",
 	estimate: "Estimate",
 	estimateHint: "A variable amount: World's estimate until you change it",
