@@ -1,0 +1,10 @@
+# Changelog
+
+## Unreleased
+- First version. **Accounts**: checking, savings, credit cards, cash, loans and others, grouped by type, each with its opening balance and date, its balance and its cleared balance, and the total across accounts. Archive keeps a closed account out of the way and out of the total.
+- **Transactions**: the account, the day (never in the future), the amount, the payee, the category, notes and whether the bank has cleared it, newest first and grouped by month. Filter by account, category (a group takes its categories), payee and date; filtered to one account, each shows the balance after it. An amount without a sign is money out unless its category is income, and amounts are read however you write them ("1,234.56", "1.234,56", "$45", "(12.50)"). Mark cleared (C) and its revert.
+- **Transfers** between two of your accounts (T), kept as one linked pair: changing the amount, day or notes of one side changes the other, and deleting one deletes both. Each side has its own cleared flag.
+- **Receipts**: link a receipt or an invoice to a transaction where the file is. Open and Show in Finder (a sandboxed profile only says what it would open); a missing file says so. Money never copies, moves or changes your files.
+- **Payees**, each with a default category that fills in when you pick it; type a new name in a transaction's Payee to add one.
+- **Settings** (ToolBelt's Settings → Plugin settings → Money): the home currency, which starts as your region's, and the income and expense categories, in groups one level deep, starting with a sensible set. Add, edit, reorder and delete them; deleting one in use asks where its transactions and payees go.
+- Every change is kept as a new version, the drawers' History shows recent changes and reverts them, and agents you allow can read Money and make changes, each asking you first. A sandboxed development profile starts with fictional accounts, payees, transactions, transfers and a sample receipt. Needs ToolBelt 0.41.0 or later.
