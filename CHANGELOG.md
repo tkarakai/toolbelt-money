@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- New journal entry and Transfer offer only open financial accounts; an archived one is refused in words, while an entry already on one still shows it. Choosing one account for both From and To says so and keeps Save disabled.
+- Settling a monetary obligation (Settle it, or either Settle dialog) and removing a settlement can be reverted from History, with the attribution Settle it set; a revert reverts too.
+- Agents' approvals say what a change does and how much: New journal entry (who, amount, account, date, ledger account, a new counterparty), Transfer (from, to, amount), Settle ("Jordan Lee · Rent, Dec 2026", settled with "$2,000.00 of the Dec 2, 2026 payment into Everyday checking", what stays outstanding), Remove settlement, Void, Restore and Delete (what goes with it).
+- New chart of accounts: each field says what it's for, and "Entity's name" replaces "Name without World", shown only while the reporting entity isn't chosen from World.
+- Expected flows are titled like the monetary obligations they become, by the counterparty ("Jordan Lee · Rent, Jan 2027"), so a phone still shows the reference; anyone else who pays or receives it is named in its drawer.
 
 ## 0.1.0 — 2026-12-21
 - First version, with LifeOR2's names on every screen (charts of accounts, ledger accounts, financial accounts, journal entries, postings, attribution, counterparties, monetary obligations, settlements, adjustments, expected flows). **Books**: a chart of accounts for you and one for each business you run, optionally linked to who it is in World. Each has its income and expense ledger accounts (under parent accounts one level deep, starting with a sensible set for a person or a business) and keeps every journal entry balanced, double-entry, without asking you about debits and credits. Books are kept by the day money moved.

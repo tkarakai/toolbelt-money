@@ -57,11 +57,11 @@ export const chartFacts = (f: { used: boolean; first: boolean; last: boolean; on
 
 /** What the vocabularies read from the running plugin's data (plugin.ts binds them when it starts). */
 export type Lists = Record<
-	"accounts" | "charts" | "categories" | "groups" | "splitTargets" | "booked" | "counterparties" | "things" | "contexts" | "arrangements" | "openObligations" | "settlePostings" | "currencies",
+	"accounts" | "openAccounts" | "charts" | "categories" | "groups" | "splitTargets" | "booked" | "counterparties" | "things" | "contexts" | "arrangements" | "openObligations" | "settlePostings" | "currencies",
 	() => VocabularyEntry[]
 >;
 const none = () => [];
-let lists: Lists = { accounts: none, charts: none, categories: none, groups: none, splitTargets: none, booked: none, counterparties: none, things: none, contexts: none, arrangements: none, openObligations: none, settlePostings: none, currencies: none };
+let lists: Lists = { accounts: none, openAccounts: none, charts: none, categories: none, groups: none, splitTargets: none, booked: none, counterparties: none, things: none, contexts: none, arrangements: none, openObligations: none, settlePostings: none, currencies: none };
 export const bindLists = (read: Lists) => void (lists = read);
 
 const ACCOUNT_FIELDS = {
@@ -178,7 +178,7 @@ export const ui = declarePlugin({
 			},
 			tables: {
 				obligations: {
-					row: `A ${N.obligation}, titled by its ${N.counterparty} and reference, with its context, due date, amount, outstanding and status (derived). The last group, ${N.Expecteds}, holds what World's ${N.schedule}s predict for the next 90 days (the expected fact), titled the same way ("Jordan Lee · Rent, Jan 2027"), with the amount from the ${N.entity}'s side.`,
+					row: `A ${N.obligation}, titled by its ${N.counterparty} and reference, with its context, due date, amount, outstanding and status (derived). The last group, ${N.Expecteds}, holds what World's ${N.schedule}s predict for the next 90 days (the expected fact), titled the same way, by the party who becomes its ${N.counterparty} ("Jordan Lee · Rent, Jan 2027"), with the amount from the ${N.entity}'s side.`,
 					facts: {
 						expected: { describe: `An ${N.expected}: not owed yet. It becomes a ${N.obligation} on its day. Read only: change the ${N.schedule} in World.` },
 						void: { describe: "Void: kept, owes nothing." },
@@ -219,11 +219,11 @@ export const ui = declarePlugin({
 		// ── Transactions ──
 		"new-transaction": { effect: "view", label: L.newTransaction, on: `toolbar:${TRANSACTIONS}`, opens: "transaction-new", icon: "plus", primary: true, key: "n", describe: `Adds a ${N.entry}. It opens the New ${N.entry} dialog, whose Save adds it.` },
 		"new-transfer": { effect: "view", label: L.newTransfer, on: `toolbar:${TRANSACTIONS}`, opens: "transfer-new", icon: "arrow-left-right", key: "t", describe: `Moves money between two of the person's ${N.accounts}, in one ${N.chart} or across two (paying yourself from a company). It opens the Transfer dialog, whose Save adds it.` },
-		"save-transaction": { effect: "write", describe: `The New ${N.entry} dialog's Save: adds it.` },
-		"save-transfer": { effect: "write", describe: "The Transfer dialog's Save: adds the transfer." },
+		"save-transaction": { effect: "write", preview: true, describe: `The New ${N.entry} dialog's Save: adds it.` },
+		"save-transfer": { effect: "write", preview: true, describe: "The Transfer dialog's Save: adds the transfer." },
 		clear: { effect: "write", label: L.markCleared, on: "rows:transactions", when: { cleared: false }, icon: "circle-check", key: "c", revertible: true, describe: `Marks its ${N.posting} on this ${N.account} cleared: the bank shows it.` },
 		unclear: { effect: "write", label: L.markNotCleared, on: "rows:transactions", when: { cleared: true }, icon: "circle", key: "c", revertible: true },
-		"delete-transaction": { effect: "destructive", label: L.delete, on: "rows:transactions", confirm: `Delete this ${N.entry} for good, with its ${N.document} links and ${N.settlements}? The files stay where they are.`, icon: "trash-2", tone: "destructive", describe: `Deletes it for good (both sides of a transfer) with its ${N.document} links and ${N.settlements}.` },
+		"delete-transaction": { effect: "destructive", label: L.delete, on: "rows:transactions", confirm: `Delete this ${N.entry} for good, with its ${N.document} links and ${N.settlements}? The files stay where they are.`, icon: "trash-2", tone: "destructive", preview: true, describe: `Deletes it for good (both sides of a transfer) with its ${N.document} links and ${N.settlements}.` },
 		"add-split": { effect: "view", label: L.addSplit, on: "details:transactions", when: { transfer: false }, opens: "split-new", icon: "split", describe: `Divides it: another ${N.ledger}, or part to another ${N.account}. It opens the ${L.addSplitTitle} dialog, whose Save adds it; the ${N.account}'s amount takes it up.` },
 		"save-split": { effect: "write", describe: `The ${L.addSplitTitle} dialog's Save.` },
 		"edit-split": { effect: "view", label: L.edit, on: "items:splits", opens: "split-edit", icon: "pencil", describe: `Changes a ${N.posting}'s ${N.ledger}, amount or memo. It opens the ${L.editSplitTitle} dialog, whose Save changes it.` },
@@ -236,9 +236,9 @@ export const ui = declarePlugin({
 		"save-portion-split": { effect: "write", describe: `The ${L.splitOffTitle} dialog's Save: adds the ${N.portion}, taken from the one it splits.` },
 		"remove-portion": { effect: "write", label: L.remove, on: "items:portions", icon: "x", describe: `Removes a ${N.portion}; its amount goes back to the first remaining one.` },
 		"settle-transaction": { effect: "view", label: L.settle, on: "details:transactions", when: { transfer: false }, opens: "settle-entry", icon: "badge-check", describe: `Applies this ${N.entry}'s money to a ${N.obligation} (an invoice). It opens its dialog, whose Save records the ${N.settlement}.` },
-		"save-settle-entry": { effect: "write", describe: `The Settle dialog's Save: records the ${N.settlement}.` },
-		"settle-suggested": { effect: "write", label: L.settleSuggested, on: "details:transactions", when: { suggested: true }, icon: "badge-check", describe: `Settles the open ${N.obligation} this ${N.entry} looks like it pays (its drawer names it), with what's outstanding or what's left of the ${N.entry}. A ${N.entry} nobody has attributed yet is attributed to the ${N.obligation}'s arrangement.` },
-		"remove-settlement": { effect: "destructive", label: L.remove, on: ["items:settles", "items:settlements"], confirm: `Remove this ${N.settlement}? The ${N.entry} and the ${N.obligation} stay.`, icon: "unlink", tone: "destructive", describe: `Removes the ${N.settlement}; the ${N.obligation} is owed again by that much.` },
+		"save-settle-entry": { effect: "write", preview: true, revertible: true, describe: `The Settle dialog's Save: records the ${N.settlement}.` },
+		"settle-suggested": { effect: "write", label: L.settleSuggested, on: "details:transactions", when: { suggested: true }, icon: "badge-check", preview: true, revertible: true, describe: `Settles the open ${N.obligation} this ${N.entry} looks like it pays (its drawer names it), with what's outstanding or what's left of the ${N.entry}. A ${N.entry} nobody has attributed yet is attributed to the ${N.obligation}'s arrangement.` },
+		"remove-settlement": { effect: "destructive", label: L.remove, on: ["items:settles", "items:settlements"], confirm: `Remove this ${N.settlement}? The ${N.entry} and the ${N.obligation} stay.`, icon: "unlink", tone: "destructive", preview: true, revertible: true, describe: `Removes the ${N.settlement}; the ${N.obligation} is owed again by that much.` },
 		"open-obligation": { effect: "view", agent: false, label: L.open, on: ["details:transactions", "details:counterparties"], icon: "arrow-up-right" },
 		"add-receipt": { effect: "view", label: L.addReceipt, on: "details:transactions", opens: "document-new", icon: "file-plus", describe: `Links one of the person's files to it (a receipt, an invoice), where the file is. It opens the ${L.addReceipt} dialog, whose Save adds the link.` },
 		"save-document": { effect: "write", describe: `The ${L.addDocumentTitle} dialog's Save: adds the link.` },
@@ -263,14 +263,14 @@ export const ui = declarePlugin({
 		"new-obligation": { effect: "view", label: L.newObligation, on: `toolbar:${OBLIGATIONS}`, opens: "obligation-new", icon: "plus", primary: true, key: "n", describe: `Adds a ${N.obligation} (an invoice issued or received). It opens its dialog, whose Save adds it.` },
 		"save-obligation": { effect: "write", describe: `The New ${N.obligation} dialog's Save.` },
 		"settle-obligation": { effect: "view", label: L.settleWith, on: ["rows:obligations", "details:obligations"], when: { void: false, paid: false, expected: false }, opens: "settle-obligation", icon: "badge-check", key: "s", describe: `Records that a ${N.entry} paid it, wholly or in part. It opens its dialog, whose Save records the ${N.settlement}.` },
-		"save-settle-obligation": { effect: "write", describe: `The Settle dialog's Save: records the ${N.settlement}.` },
+		"save-settle-obligation": { effect: "write", preview: true, revertible: true, describe: `The Settle dialog's Save: records the ${N.settlement}.` },
 		"add-adjustment": { effect: "view", label: L.addAdjustment, on: "details:obligations", when: { expected: false }, opens: "adjustment-new", icon: "plus-minus", describe: `Changes what it claims: a credit (negative) or a fee (positive). It opens the ${L.addAdjustmentTitle} dialog, whose Save adds it.` },
 		"save-adjustment": { effect: "write", describe: `The ${L.addAdjustmentTitle} dialog's Save.` },
 		"remove-adjustment": { effect: "destructive", label: L.remove, on: "items:adjustments", confirm: `Remove this ${N.adjustment}?`, icon: "x", tone: "destructive" },
 		"add-document": { effect: "view", label: L.addDocument, on: "details:obligations", when: { expected: false }, opens: "document-new", icon: "file-plus", describe: `Links the invoice or another file to it, where the file is. It opens the ${L.addDocumentTitle} dialog.` },
-		void: { effect: "write", label: L.voidIt, on: "rows:obligations", when: { void: false, expected: false }, icon: "ban", revertible: true, describe: "Marks it void: kept, owes nothing (an invoice cancelled)." },
-		unvoid: { effect: "write", label: L.unvoid, on: "rows:obligations", when: { void: true }, icon: "rotate-ccw", revertible: true },
-		"delete-obligation": { effect: "destructive", label: L.delete, on: "rows:obligations", when: { expected: false }, confirm: `Delete this ${N.obligation} for good, with its ${N.settlements} and ${N.adjustments}? The ${N.entries} stay.`, icon: "trash-2", tone: "destructive" },
+		void: { effect: "write", label: L.voidIt, on: "rows:obligations", when: { void: false, expected: false }, icon: "ban", revertible: true, preview: true, describe: "Marks it void: kept, owes nothing (an invoice cancelled)." },
+		unvoid: { effect: "write", label: L.unvoid, on: "rows:obligations", when: { void: true }, icon: "rotate-ccw", revertible: true, preview: true },
+		"delete-obligation": { effect: "destructive", label: L.delete, on: "rows:obligations", when: { expected: false }, confirm: `Delete this ${N.obligation} for good, with its ${N.settlements} and ${N.adjustments}? The ${N.entries} stay.`, icon: "trash-2", tone: "destructive", preview: true },
 		// ── Settings ──
 		"new-chart": { effect: "view", label: L.newChart, on: `page:${SETTINGS}`, opens: "chart", icon: "plus", describe: `Adds a ${N.chart} for a ${N.entity} (a company), in a currency, with default income and expense ${N.ledgers}. It opens its dialog, whose Save adds it.` },
 		"edit-chart": { effect: "view", label: L.edit, on: "rows:charts", opens: "chart", icon: "pencil", inline: true, describe: `Changes the name, ${N.entity} or (before it has ${N.entries}) currency of a ${N.chart}.` },
@@ -302,7 +302,7 @@ export const ui = declarePlugin({
 		"obligation-new": { title: L.newObligationTitle, forms: ["obligation-draft"], submit: ["save-obligation"] },
 		"settle-obligation": { title: L.settleWithTitle, forms: ["settle-obligation-draft"], submit: ["save-settle-obligation"] },
 		"adjustment-new": { title: L.addAdjustmentTitle, forms: ["adjustment-draft"], submit: ["save-adjustment"] },
-		chart: { title: "{title}", forms: ["chart-draft"], submit: ["save-chart"], facts: { locked: { describe: `It has ${N.entries} or ${N.obligations}: its currency is fixed.` } } },
+		chart: { title: "{title}", forms: ["chart-draft"], submit: ["save-chart"], facts: { locked: { describe: `It has ${N.entries} or ${N.obligations}: its currency is fixed.` }, worldEntity: { describe: `Its ${N.entity} is chosen from World: Money keeps World's name for it.` } } },
 		ledger: { title: "{title}", forms: ["ledger-draft"], submit: ["save-ledger"], facts: { editing: { describe: `It changes a ${N.ledger} that is there.` }, fixed: { describe: `A system ${N.ledger} or a ${N.account}'s: only its name changes.` } } },
 		"ledger-delete": { title: L.deleteLedgerTitle, forms: ["ledger-move"], submit: ["confirm-delete-ledger"] },
 	},
@@ -348,7 +348,7 @@ export const ui = declarePlugin({
 				flow: { label: L.flow, type: "select", options: FLOW_OPTIONS, describe: FLOW },
 				category: { label: L.category, type: "combobox", options: { vocabulary: "categories" }, describe: CATEGORY },
 				date: { label: L.date, type: "datetime", time: false, describe: `${DATE} Today unless set.` },
-				account: { label: L.account, type: "select", options: { vocabulary: "accounts" }, required: true, describe: `The ${N.account} it is on, by name (Vocabulary "accounts"); the one last used unless set.` },
+				account: { label: L.account, type: "select", options: { vocabulary: "open-accounts" }, required: true, describe: `The ${N.account} it is on, by name (Vocabulary "open-accounts": archived ones aren't offered); the one last used unless set.` },
 				subject: { label: L.subject, type: "combobox", options: { vocabulary: "world-things" }, describe: SUBJECT, when: { world: true } },
 				context: { label: L.context, type: "combobox", options: { vocabulary: "world-contexts" }, describe: CONTEXT, when: { world: true } },
 				cleared: { label: L.cleared, type: "switch", describe: CLEARED },
@@ -358,8 +358,8 @@ export const ui = declarePlugin({
 				"transfer-draft": {
 			effect: "view",
 			fields: {
-				from: { label: L.from, type: "select", options: { vocabulary: "accounts" }, required: true, describe: `The ${N.account} the money leaves.` },
-				to: { label: L.to, type: "select", options: { vocabulary: "accounts" }, required: true, describe: `The ${N.account} the money goes to, in this ${N.chart} or another (each ${N.chart} then books it as Between charts; change that in its drawer).` },
+				from: { label: L.from, type: "select", options: { vocabulary: "open-accounts" }, required: true, describe: `The ${N.account} the money leaves (Vocabulary "open-accounts").` },
+				to: { label: L.to, type: "select", options: { vocabulary: "open-accounts" }, required: true, describe: `The ${N.account} the money goes to (Vocabulary "open-accounts"), not From itself, in this ${N.chart} or another (each ${N.chart} then books it as Between charts; change that in its drawer).` },
 				amount: { label: L.amount, type: "money", describe: TRANSFER_AMOUNT },
 				date: { label: L.date, type: "datetime", time: false, describe: `${DATE} Today unless set.` },
 				notes: { label: L.notes, type: "textarea" },
@@ -400,9 +400,9 @@ export const ui = declarePlugin({
 		"chart-draft": {
 			effect: "view",
 			fields: {
-				name: { label: L.name, type: "text", describe: `The name of the ${N.chart} (Personal, Acme Ltd).` },
+				name: { label: L.name, type: "text", describe: `What Money calls the ${N.chart} (Personal, Acme Ltd).` },
 				entity: { label: L.entity, type: "combobox", options: { vocabulary: "world-things" }, describe: `Whose books these are: a World thing (Me, a company; Vocabulary "world-things"), or "" for none.` },
-				entityName: { label: L.entityName, type: "text", describe: `The ${N.entity}'s name when World isn't there.` },
+				entityName: { label: L.entityName, type: "text", describe: `Whose books these are, by name, when the ${N.entity} isn't chosen from World.`, when: { worldEntity: false } },
 				currency: { label: L.currency, type: "combobox", options: { vocabulary: "currencies" }, describe: `The currency its books are kept in, by ISO code (Vocabulary "currencies"); the person's currency (Language & region) unless set. Fixed once it has ${N.entries} or ${N.obligations}.`, when: { locked: false } },
 			},
 		},
@@ -421,7 +421,8 @@ export const ui = declarePlugin({
 		},
 	},
 	vocabularies: {
-		accounts: { describe: "The person's financial accounts, by name", entries: () => lists.accounts() },
+		accounts: { describe: "The person's financial accounts, by name, archived ones too (an entry on one still names it)", entries: () => lists.accounts() },
+		"open-accounts": { describe: "The person's financial accounts that aren't archived, by name: those a new entry or transfer can be on", entries: () => lists.openAccounts() },
 		charts: { describe: `The ${N.charts}, by name`, entries: () => lists.charts() },
 		categories: { describe: `The income and expense ${N.ledgers}, by label; one under a parent account as "Parent: Name", with the ${N.chart} after it when there are several`, entries: () => lists.categories() },
 		"category-groups": { describe: `The top-level income and expense ${N.ledgers}, which can hold others`, entries: () => lists.groups() },

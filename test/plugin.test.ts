@@ -13,7 +13,7 @@ import { moneyPlugin } from "../src/plugin";
 import { SAMPLE_ACCOUNTS, SAMPLE_COUNTERPARTIES, SAMPLE_RECEIPTS, SAMPLE_TRANSACTIONS, SAMPLE_TRANSFERS } from "../src/sample";
 import { Store } from "../src/store";
 
-const CAPS = ["ui.core", "agent.declared-map", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "agent.required-fields", "services", "services.changes", "ui.typed-values", "preferences"];
+const CAPS = ["ui.core", "agent.declared-map", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "agent.required-fields", "services", "services.changes", "ui.typed-values", "preferences", "agent.preview-summary"];
 const AGENT = "agent-1";
 const T = surface(TRANSACTIONS);
 const A = surface(ACCOUNTS);
@@ -657,6 +657,106 @@ test("obligations: a payment the wrong way is refused; overdue shows; Void rever
 	expect((await event(C, "delete-counterparty", { rowId: garage.id })).error).toContain("obligation");
 });
 
+test("Transfer: one account on both sides is refused in words, and Save waits", async () => {
+	await start(books);
+	const x = ids();
+	await event(T, "new-transfer", {});
+	await draft(T, "transfer-draft", "from", x.checking);
+	await draft(T, "transfer-draft", "to", x.checking);
+	expect(tree().dialog.description).toBe("From and To are both Everyday checking: a transfer moves money between two financial accounts. Choose another one.");
+	expect(tree().dialog.actions.find((a: any) => a.id === "save-transfer")).toMatchObject({ disabled: true });
+	await draft(T, "transfer-draft", "amount", "50");
+	expect((await event(T, "save-transfer", { dialog: "transfer-new" })).error).toContain("between two financial accounts");
+	await draft(T, "transfer-draft", "to", x.card);
+	expect(tree().dialog.description).toBeUndefined();
+	expect((await event(T, "save-transfer", { dialog: "transfer-new" })).error).toBeUndefined();
+});
+
+test("agents' approvals say what each change does and how much: New entry, Transfer, Settle, Remove, Void, Restore and Delete", async () => {
+	await start(books);
+	const x = ids();
+	const preview = async (s: string, name: string, payload?: unknown) => (await host!.preview(s, name, payload, { instance: AGENT })) as { summary?: any; unavailable?: string };
+	// New journal entry: who, how much, on which account, when and what for; a new counterparty is named.
+	await agentEvent(T, "new-transaction", {});
+	for (const [field, value] of [["counterparty", "Quill & Ink Café"], ["amount", "4.75"], ["account", x.checking], ["category", "Food: Eating out"], ["date", "2026-12-18"]]) await agentEvent(T, "field", { form: "transaction-draft", field, value });
+	expect((await preview(T, "save-transaction", { dialog: "transaction-new" })).summary).toEqual({
+		verb: "New journal entry",
+		icon: "plus",
+		tone: "add",
+		item: "journal entry",
+		subjects: [
+			{
+				title: "Quill & Ink Café",
+				new: true,
+				context: [
+					{ label: "Amount", text: "-$4.75", icon: "arrow-up-right" },
+					{ label: "Financial account", text: "Everyday checking", icon: "landmark" },
+					{ label: "Date", text: "Dec 18, 2026", icon: "calendar" },
+					{ label: "Ledger account", text: "Food: Eating out", icon: "tag" },
+				],
+			},
+		],
+		changes: [{ field: "New counterparty", kind: "add", to: "Quill & Ink Café" }],
+	});
+	await agentEvent(T, "dialog-close", {});
+	// Transfer: from, to, how much; one account on both sides can't be described, as it can't be saved.
+	await agentEvent(T, "new-transfer", {});
+	for (const [field, value] of [["from", x.checking], ["to", x.card], ["amount", "60"]]) await agentEvent(T, "field", { form: "transfer-draft", field, value });
+	expect((await preview(T, "save-transfer", { dialog: "transfer-new" })).summary).toMatchObject({ verb: "Transfer", subjects: [{ title: "Everyday checking → Visa card", context: [{ label: "Amount", text: "$60.00" }, { label: "Date", text: "Dec 19, 2026" }] }] });
+	await agentEvent(T, "field", { form: "transfer-draft", field: "to", value: x.checking });
+	expect((await preview(T, "save-transfer", { dialog: "transfer-new" })).unavailable).toContain("From and To are both Everyday checking");
+	await agentEvent(T, "dialog-close", {});
+	// An invoice to settle from its drawer, with the grocer's Dec 10 payment.
+	await event(O, "new-obligation", {});
+	for (const [field, value] of [["direction", "payable"], ["counterparty", "Greenleaf Market"], ["reference", "INV-77"], ["amount", "20"], ["due", "2026-12-12"]]) await draft(O, "obligation-draft", field, value);
+	await event(O, "save-obligation", { dialog: "obligation-new" });
+	const bill = () => row(O, "Greenleaf Market · INV-77");
+	await agentEvent(O, "settle-obligation", { rowId: bill().id });
+	const posting = (host!.vocabularies as Record<string, { id: string; label: string }[]>)["settle-postings"].find((o) => o.label.includes("Dec 10"))!;
+	await agentEvent(O, "field", { form: "settle-obligation-draft", field: "posting", value: posting.id });
+	expect((await preview(O, "save-settle-obligation", { dialog: "settle-obligation" })).summary).toMatchObject({
+		verb: "Settle",
+		subjects: [{ title: "Greenleaf Market · INV-77", context: [{ label: "Outstanding", text: "$20.00" }, { label: "Due", text: "Dec 12, 2026" }] }],
+		changes: [{ field: "Settled with", kind: "add", to: "$12.99 of the Dec 10, 2026 payment from Everyday checking" }],
+		scope: "$7.01 stays outstanding.",
+	});
+	expect((await agentEvent(O, "save-settle-obligation", { dialog: "settle-obligation" })).error).toBeUndefined();
+	// Remove: which settlement, and what is owed again; it reverts, and the revert reverts.
+	const item = card(bill().pane, "Settlements").children[0].items[0];
+	expect((await preview(O, "remove-settlement", { rowId: bill().id, item: item.id })).summary).toMatchObject({
+		verb: "Remove settlement",
+		tone: "remove",
+		subjects: [{ title: "Greenleaf Market · INV-77", context: [{ label: "Outstanding", text: "$7.01" }, { label: "Amount", text: "$20.00" }, { label: "Due", text: "Dec 12, 2026" }] }],
+		changes: [{ field: "Settlements", kind: "remove", to: "$12.99 of the Dec 10, 2026 payment from Everyday checking" }],
+		scope: "$20.00 is owed again. The journal entry and the monetary obligation stay.",
+	});
+	const removed = await event(O, "remove-settlement", { rowId: bill().id, item: item.id });
+	expect(removed.records).toMatchObject([{ field: "Settlements", from: "Dec 10, 2026 $12.99", to: "—" }]);
+	expect(host!.revertible("remove-settlement")).toBe(true);
+	const back = await host!.revert({ ...removed.records![0], name: "remove-settlement", revert: removed.records![0].revert });
+	expect(back.error).toBeUndefined();
+	expect(back.records).toMatchObject([{ field: "Settlements", from: "—", to: "Dec 10, 2026 $12.99" }]);
+	expect(plain(bill()).outstanding).toBe("$7.01");
+	expect((await host!.revert({ ...back.records![0], name: "remove-settlement", revert: back.records![0].revert })).error).toBeUndefined();
+	expect(plain(bill()).outstanding).toBe("$20.00");
+	// Void and Restore: the status it leaves.
+	expect((await preview(O, "void", { rowId: bill().id })).summary).toMatchObject({ verb: "Void", changes: [{ field: "Status", kind: "set", from: "Overdue", to: "Void" }], scope: "It is kept, and owes nothing: an invoice cancelled." });
+	await event(O, "void", { rowId: bill().id });
+	expect((await preview(O, "unvoid", { rowId: withMoney((m) => String(m.obligations()[0].id)) })).summary).toMatchObject({ verb: "Restore", changes: [{ field: "Status", kind: "set", from: "Void", to: "Overdue" }], scope: "It is owed again: $20.00 outstanding." });
+	// Delete: what goes with it.
+	const id = withMoney((m) => String(m.obligations()[0].id));
+	expect((await preview(O, "delete-obligation", { rowId: id })).summary).toMatchObject({ verb: "Delete", tone: "danger", subjects: [{ title: "Greenleaf Market · INV-77" }], scope: "For good. The journal entries stay." });
+	const grocer = rowsTitled(T, "Greenleaf Market")[0];
+	expect((await preview(T, "delete-transaction", { rowId: grocer.id })).summary).toMatchObject({
+		verb: "Delete",
+		tone: "danger",
+		subjects: [{ title: "Greenleaf Market", context: [{ label: "Amount", text: "-$12.99" }, { label: "Financial account", text: "Everyday checking" }, { label: "Date", text: "Dec 10, 2026" }] }],
+		scope: "For good.",
+	});
+	// A row that's gone can't be described.
+	expect((await preview(T, "delete-transaction", { rowId: "999" })).unavailable).toBe("That journal entry is no longer here.");
+});
+
 // ── Accounts ──
 
 test("accounts group by chart with their balances and each chart's total; New account adds one with its opening entry", async () => {
@@ -712,11 +812,19 @@ test("Archive keeps an account out of the way; it reverts; New transaction refus
 	expect(titles(A)).toEqual(["Everyday checking"]);
 	await host!.setView(A, PERSON, { filters: { archived: ["yes"] } });
 	expect(titles(A)).toEqual(["Visa card"]);
+	// New journal entry and Transfer offer only open accounts, and refuse an archived one in words.
+	expect((host!.vocabularies as Record<string, { label: string }[]>)["open-accounts"].map((e) => e.label)).toEqual(["Everyday checking"]);
+	expect((host!.vocabularies as Record<string, { label: string }[]>).accounts.map((e) => e.label)).toEqual(["Everyday checking", "Visa card"]);
 	await event(T, "new-transaction", {});
-	await draft(T, "transaction-draft", "account", visa.id);
-	await draft(T, "transaction-draft", "amount", "5");
-	expect((await event(T, "save-transaction", { dialog: "transaction-new" })).error).toContain("archived");
+	expect((await draft(T, "transaction-draft", "account", visa.id)).error).toBe("Visa card is archived: choose an open financial account, or unarchive it first.");
 	await event(T, "dialog-close", {});
+	await event(T, "new-transfer", {});
+	expect((await draft(T, "transfer-draft", "to", visa.id)).error).toContain("archived");
+	await event(T, "dialog-close", {});
+	// An entry already on it still names it in its drawer.
+	await host!.setView(T, PERSON, { filters: { account: [visa.id] } });
+	expect(fields(row(T, "Greenleaf Market").pane.find((n: any) => n.type === "form"))).toMatchObject({ account: visa.id });
+	await host!.setView(T, PERSON, { filters: { account: [] } });
 	expect((await host!.revert({ row: visa.id, name: "archive", revert: { archived: false } })).error).toBeUndefined();
 	await host!.setView(A, PERSON, { filters: { archived: [] } });
 	expect(titles(A)).toEqual(["Everyday checking", "Visa card"]);
@@ -757,7 +865,7 @@ test("Settings: each chart of accounts has its currency, the person's for a new 
 	// The person's chart has entries: its currency stays, and the table says so.
 	expect(personal().cells.currency).toEqual({ text: "USD", sub: "US Dollar", marks: [{ icon: "lock", tooltip: "Fixed: it has journal entries or monetary obligations" }] });
 	await event(S, "edit-chart", { rowId: personal().id });
-	expect(tree(S).dialog.facts).toEqual({ locked: true });
+	expect(tree(S).dialog.facts).toEqual({ locked: true, worldEntity: true });
 	expect(fields(dialogFormOf(S))).not.toHaveProperty("currency");
 	await event(S, "dialog-close", {});
 	expect((await agentEvent(S, "edit-chart", { rowId: personal().id })).error).toBeUndefined();
@@ -842,7 +950,10 @@ test("Settings: charts of accounts, with New (a business's categories), Edit, Mo
 	await event(S, "new-chart", {});
 	expect(tree(S).dialog.id).toBe("chart");
 	await draft(S, "chart-draft", "entity", "Northwind Studio");
-	expect(fields(dialogFormOf(S))).toMatchObject({ entity: "5", name: "Northwind Studio", entityName: "Northwind Studio" });
+	// The entity comes from World with its name: the field for a name without World goes.
+	expect(fields(dialogFormOf(S))).toMatchObject({ entity: "5", name: "Northwind Studio" });
+	expect(fields(dialogFormOf(S))).not.toHaveProperty("entityName");
+	expect(tree(S).dialog.facts).toEqual({ worldEntity: true });
 	expect((await event(S, "save-chart", { dialog: "chart" })).error).toBeUndefined();
 	expect(titles(S, "charts")).toEqual(["Personal", "Northwind Studio"]);
 	expect(text(row(S, "Northwind Studio", "charts").cells.entity)).toBe("Northwind Studio");
@@ -979,9 +1090,9 @@ test("World's schedules: expected flows on Obligations, obligations once due, a 
 	expect(owed().map((r: any) => sub(r.cells.title))).toEqual(["Receivable · 48 days overdue · Harbor View lease", "Receivable · 18 days overdue · Harbor View lease"]);
 	expect(tree(O).summary).toBe("Receivable $4,000.00 · Expected in +$6,000.00");
 	expect(upcoming()!.rows.map(plain)).toEqual([
-		{ title: "Jordan Lee & Priya Shah · Rent, Jan 2027", due: "Jan 1, 2027", amount: "$2,000.00", outstanding: "$2,000.00", status: "Expected" },
-		{ title: "Jordan Lee & Priya Shah · Rent, Feb 2027", due: "Feb 1, 2027", amount: "$2,000.00", outstanding: "$2,000.00", status: "Expected" },
-		{ title: "Jordan Lee & Priya Shah · Rent, Mar 2027", due: "Mar 1, 2027", amount: "$2,000.00", outstanding: "$2,000.00", status: "Expected" },
+		{ title: "Jordan Lee · Rent, Jan 2027", due: "Jan 1, 2027", amount: "$2,000.00", outstanding: "$2,000.00", status: "Expected" },
+		{ title: "Jordan Lee · Rent, Feb 2027", due: "Feb 1, 2027", amount: "$2,000.00", outstanding: "$2,000.00", status: "Expected" },
+		{ title: "Jordan Lee · Rent, Mar 2027", due: "Mar 1, 2027", amount: "$2,000.00", outstanding: "$2,000.00", status: "Expected" },
 	]);
 	expect(upcoming()!.rows.map((r: any) => sub(r.cells.title))).toEqual(["Receivable · In 13 days · Harbor View lease", "Receivable · In 44 days · Harbor View lease", "Receivable · In 72 days · Harbor View lease"]);
 	// One table, so a phone (or a short window) still shows what's owed: the expected flows follow as its last group.
@@ -1001,9 +1112,34 @@ test("World's schedules: expected flows on Obligations, obligations once due, a 
 	// The suggestion is the drawer's main move: a labelled, filled button, not a quiet icon.
 	expect(card(pay().pane, "Settles").actions[0]).toMatchObject({ label: "Settle it", primary: true });
 	expect(card(pay().pane, "Settles").children[0].text).toBe("Looks like it pays Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1, 2026.");
+	// An agent's Settle it says what it settles, how much and with which payment, before the person allows it.
+	const before = withMoney((m) => m.store.all("settlement").length);
+	expect((await host!.preview(T, "settle-suggested", { rowId: pay().id }, { instance: AGENT })).summary).toEqual({
+		verb: "Settle",
+		icon: "badge-check",
+		tone: "change",
+		item: "monetary obligation",
+		subjects: [{ title: "Jordan Lee · Rent, Dec 2026", context: [{ label: "Outstanding", text: "$2,000.00", icon: "banknote" }, { label: "Due", text: "Dec 1, 2026", icon: "calendar" }] }],
+		changes: [{ field: "Settled with", kind: "add", to: "$2,000.00 of the Dec 2, 2026 payment into Everyday checking" }],
+		scope: "Then nothing is outstanding: it is settled. The journal entry is attributed to Harbor View flat · Harbor View lease.",
+	});
+	expect(withMoney((m) => m.store.all("settlement").length)).toBe(before);
 	const settled = await event(T, "settle-suggested", { rowId: pay().id });
 	expect(settled.error).toBeUndefined();
 	expect(settled.records).toMatchObject([{ field: "Settles", to: "Jordan Lee · Rent, Dec 2026 $2,000.00" }, { field: "Attribution", to: "Harbor View flat · Harbor View lease" }]);
+	// Its History line reverts, as a whole (newest record first): the attribution goes back, then the settlement goes.
+	expect(host!.revertible("settle-suggested")).toBe(true);
+	const [settles, attribution] = settled.records!;
+	const undoAttribution = await host!.revert({ ...attribution, name: "settle-suggested", revert: attribution.revert });
+	expect(undoAttribution.error).toBeUndefined();
+	expect(withMoney((m) => m.portions(Number(pay().id), 2))).toMatchObject([{ unclassified: true }]);
+	const undoSettles = await host!.revert({ ...settles, name: "settle-suggested", revert: settles.revert });
+	expect(undoSettles.error).toBeUndefined();
+	expect(undoSettles.records).toMatchObject([{ field: "Settles", from: "Jordan Lee · Rent, Dec 2026 $2,000.00", to: "—" }]);
+	expect(owed().map((r: any) => text(r.cells.title))).toEqual(["Jordan Lee · Rent, Nov 2026", "Jordan Lee · Rent, Dec 2026"]);
+	expect((await host!.revert({ ...settles, name: "settle-suggested", revert: settles.revert })).error).toBe("That settlement was removed since.");
+	// …and the reverts revert: the settlement and the attribution come back.
+	for (const r of [...undoSettles.records!, ...undoAttribution.records!]) expect((await host!.revert({ ...r, name: "settle-suggested", revert: r.revert })).error).toBeUndefined();
 	expect(card(pay().pane, "Settles").actions.map((a: any) => a.id)).toEqual(["settle-transaction"]);
 	expect(withMoney((m) => m.portions(Number(pay().id), 2))).toMatchObject([{ subject: "30", context: "50", unclassified: false }]);
 	expect(owed().map((r: any) => text(r.cells.title))).toEqual(["Jordan Lee · Rent, Nov 2026"]);
