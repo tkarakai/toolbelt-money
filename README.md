@@ -70,7 +70,7 @@ account in use asks where its postings go.
 
 - **Amounts and dates are written the currency's way.** Every amount and date on every screen
   follows the home currency's usual format: "$1,234.56" and "Mar 3, 2027" for US dollars,
-  "1.234,56 €" and "3. Mar 2027" for euros, "1 234,56 Ft" and "2027. Mar 3." for forints. Type
+  "1.234,56 €" and "3 Mar 2027" for euros, "1 234,56 Ft" and "2027 Mar 3" for forints. Type
   amounts the same way ("1.234,56" or "1,5" with euros); a plain "1234.56" works with any currency.
   Change the currency and every screen redraws in its format.
 - **Nothing is overwritten.** Money keeps every version of everything you change, with when it

@@ -1,7 +1,7 @@
 // Money's units: the home currency and amounts in its minor unit (never floats), local dates,
 // and the text checks every record shares. Checks throw `Invalid` with words for the person.
 // Amounts and dates are written the way the home currency's locale writes them (currency.ts).
-import { currencyLocale, dateLocale, formatMinor, readDecimal } from "./currency";
+import { currencyLocale, formatDate, formatMinor, readDecimal } from "./currency";
 import { Invalid } from "./store";
 
 // ── currency ────────────────────────────────────────────────────────────
@@ -111,17 +111,9 @@ export const amountText = (minor: number, c: Currency) => formatMinor(minor, c.c
 
 // ── dates ───────────────────────────────────────────────────────────────
 
-/** Where a date's words come from: a currency (its locale's region), or nothing for en-US's, as kept text (a schedule's reference) uses. */
+/** Where a date's words come from: a currency (its locale's order), or nothing for en-US's, as kept text (a schedule's reference) uses. */
 type Dated = Pick<Currency, "locale"> | undefined;
-const dateFormats = new Map<string, Intl.DateTimeFormat>();
-function dateFormat(c: Dated, options: Intl.DateTimeFormatOptions, kind: string): Intl.DateTimeFormat {
-	const locale = c ? dateLocale(c.locale) : "en-US";
-	const key = `${locale}|${kind}`;
-	let f = dateFormats.get(key);
-	if (!f) dateFormats.set(key, (f = new Intl.DateTimeFormat(locale, options)));
-	return f;
-}
-const at = (date: string) => new Date(`${date}T00:00:00`);
+const dateIn = (c: Dated) => c?.locale ?? "en-US";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** A local date for an epoch time. */
@@ -137,12 +129,12 @@ export function checkDate(v: string, label: string): string {
 	if (!DATE.test(date) || Number.isNaN(at) || localDate(at) !== date) throw new Invalid(`${label} isn't a date: "${v}".`);
 	return date;
 }
-/** Words for a local date in the currency's region's order: "Mar 3, 2027" (USD), "3 Mar 2027" (GBP), "2027. Mar 3." (HUF). */
-export const dateWords = (date: string, c: Dated) => dateFormat(c, { month: "short", day: "numeric", year: "numeric" }, "day").format(at(date));
-/** "December 2026" for a local date ("2026. December" with HUF). */
-export const monthWords = (date: string, c: Dated) => dateFormat(c, { month: "long", year: "numeric" }, "month").format(at(date));
+/** Words for a local date in the order the currency's locale writes dates: "Mar 3, 2027" (USD), "3 Mar 2027" (EUR, GBP), "2027 Mar 3" (HUF). */
+export const dateWords = (date: string, c: Dated) => formatDate(date.slice(0, 10), dateIn(c), "day");
+/** "December 2026" for a local date ("2026 December" with HUF). */
+export const monthWords = (date: string, c: Dated) => formatDate(date.slice(0, 10), dateIn(c), "month");
 /** "Jan 2027" for a local date: a monthly period's name. */
-export const periodWords = (date: string, c: Dated) => dateFormat(c, { month: "short", year: "numeric" }, "period").format(at(date));
+export const periodWords = (date: string, c: Dated) => formatDate(date.slice(0, 10), dateIn(c), "period");
 /** A local date `n` days later (earlier when negative), by the calendar. */
 export const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 

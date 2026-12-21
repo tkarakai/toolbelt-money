@@ -128,12 +128,15 @@ test("every listed currency has its locale; one currency.ts doesn't know takes t
 test("dates are written in English in the order the currency's region writes them, on the Gregorian calendar", () => {
 	expect(dateWords("2027-03-03", USD)).toBe("Mar 3, 2027");
 	expect(dateWords("2027-03-03", currencyOf("GBP")!)).toBe("3 Mar 2027");
-	expect(dateWords("2027-03-03", currencyOf("EUR")!)).toBe("3. Mar 2027");
-	expect(dateWords("2027-03-03", currencyOf("HUF")!)).toBe("2027. Mar 3.");
+	expect(dateWords("2027-03-03", currencyOf("EUR")!)).toBe("3 Mar 2027");
+	expect(dateWords("2027-03-03", currencyOf("HUF")!)).toBe("2027 Mar 3");
+	expect(dateWords("2027-03-03", currencyOf("JPY")!)).toBe("2027 Mar 3");
+	expect(dateWords("2027-09-30", currencyOf("CAD")!)).toBe("Sep 30, 2027");
 	expect(dateWords("2027-03-03", currencyOf("THB")!)).toBe("3 Mar 2027");
-	expect(dateWords("2027-03-03", currencyOf("SAR")!)).toContain("2027");
+	expect(dateWords("2027-03-03", currencyOf("SAR")!)).toMatch(/^(3 Mar 2027|Mar 3, 2027|2027 Mar 3)$/);
 	expect(monthWords("2026-12-01", USD)).toBe("December 2026");
-	expect(monthWords("2026-12-01", currencyOf("HUF")!)).toBe("2026. December");
+	expect(monthWords("2026-12-01", currencyOf("HUF")!)).toBe("2026 December");
+	expect(periodWords("2027-01-01", currencyOf("EUR")!)).toBe("Jan 2027");
 	// Kept text (a schedule's reference) has one form.
 	expect(periodWords("2027-01-01", undefined)).toBe("Jan 2027");
 });

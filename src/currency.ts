@@ -33,18 +33,43 @@ function usable(locale: string | undefined): string {
 /** The locale a currency's amounts are written in: the table's, else `fallback` (the Mac's locale). */
 export const currencyLocale = (code: string, fallback?: string): string => CURRENCY_LOCALES[code.trim().toUpperCase()] ?? usable(fallback);
 
-/**
- * The locale dates are written in beside a currency's amounts: English (the screens' language) in
- * the order the currency's region writes them, on the Gregorian calendar: "Mar 3, 2027" (en-US),
- * "3 Mar 2027" (en-GB), "3. Mar 2027" (de-DE), "2027. Mar 3." (hu-HU).
- */
-export function dateLocale(locale: string): string {
+/** The order a locale writes a date's day, month and year in, from its own written dates: de-DE "dmy", hu-HU "ymd". */
+export type DateOrder = "mdy" | "dmy" | "ymd";
+const orders = new Map<string, DateOrder>();
+export function dateOrder(locale: string): DateOrder {
+	let order = orders.get(locale);
+	if (order) return order;
 	try {
-		const region = new Intl.Locale(locale).maximize().region;
-		return region ? `en-${region}-u-ca-gregory-nu-latn` : "en-u-ca-gregory-nu-latn";
+		const parts = new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", calendar: "gregory", numberingSystem: "latn" })
+			.formatToParts(new Date(2027, 2, 3))
+			.map((p) => p.type)
+			.filter((t) => t === "day" || t === "month" || t === "year");
+		order = parts[0] === "year" ? "ymd" : parts[0] === "month" ? "mdy" : "dmy";
 	} catch {
-		return "en-u-ca-gregory-nu-latn";
+		order = "mdy";
 	}
+	orders.set(locale, order);
+	return order;
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/**
+ * A local date (`YYYY-MM-DD`) in English, the screens' language, in the order the locale writes
+ * dates, on the Gregorian calendar. The words are built here, not by the platform's English data
+ * for the region, so they read the same on every machine:
+ * - `day`: "Mar 3, 2027" (mdy: en-US), "3 Mar 2027" (dmy: de-DE, en-GB), "2027 Mar 3" (ymd: hu-HU, ja-JP);
+ * - `month`: "March 2027", "2027 March" (ymd);
+ * - `period`: "Mar 2027", "2027 Mar" (ymd).
+ */
+export function formatDate(date: string, locale: string, kind: "day" | "month" | "period" = "day"): string {
+	const [year, month, day] = date.split("-").map(Number);
+	const long = MONTHS[month - 1] ?? "";
+	const short = long.slice(0, 3);
+	const order = dateOrder(locale);
+	if (kind === "month") return order === "ymd" ? `${year} ${long}` : `${long} ${year}`;
+	if (kind === "period") return order === "ymd" ? `${year} ${short}` : `${short} ${year}`;
+	return order === "ymd" ? `${year} ${short} ${day}` : order === "dmy" ? `${day} ${short} ${year}` : `${short} ${day}, ${year}`;
 }
 
 /** A locale's decimal mark and grouping separator, in Latin digits: de-DE { decimal: ",", group: "." }. */

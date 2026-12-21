@@ -110,8 +110,10 @@ language is written right to left, its English locale, so AED is en-AE). A curre
 the Mac's locale (the same `AppleLocale`, asked once). `Currency` carries its `locale`. That locale
 gives the symbol's place, grouping and decimal mark of every amount (`money`, `amountText`), in
 Latin digits. Dates (`dateWords`, `monthWords`, `periodWords`) are English, the screens' language,
-in the order of the locale's region, on the Gregorian calendar (`dateLocale`: en-US "Mar 3, 2027",
-de-DE "3. Mar 2027", hu-HU "2027. Mar 3."). The one exception is kept text: a schedule
+on the Gregorian calendar, in the order the locale writes dates (`dateOrder`, `formatDate`: en-US
+"Mar 3, 2027", de-DE "3 Mar 2027", hu-HU "2027 Mar 3"). `formatDate` builds the words itself rather
+than asking the platform for English in the region's style, which differs between ICU builds (macOS
+and the Linux CI). The one exception is kept text: a schedule
 occurrence's reference ("Rent, Jan 2027") is a name stored on the expected flow and its obligation,
 so it is always en-US's. Changing the currency invalidates every screen, which draws again in the
 new format; History keeps what was recorded as it was written then.
