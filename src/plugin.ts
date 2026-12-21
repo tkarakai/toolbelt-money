@@ -7,6 +7,7 @@ import { dataDir, InvalidInput, PERSON, type Context, type PluginDefinition, typ
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { about, aboutParams, ATTRIBUTIONS, changedIds, fingerprints, IDS_LIMIT } from "./attributions";
+import { OBLIGATIONS_SERVICE, SIGNAL_LIMIT, status as obligationStatus, statusFingerprints, statusParams } from "./obligations";
 import { ACCOUNTS, bindLists, COUNTERPARTIES, OBLIGATIONS, SETTINGS, surface, TRANSACTIONS, ui } from "./declared";
 import { L, N } from "./labels";
 import { addDays, CURRENCIES, dateWords, HORIZON_DAYS, isAccountKind, isCategoryType, localDate, money, Money, parseAmount, type Doc, type Obligation, type Party, type Portion } from "./model";
@@ -82,6 +83,8 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 	let midnight: ReturnType<typeof setTimeout> | undefined;
 	/** What `attributions` could answer per id when consumers last heard, and the pending comparison. */
 	let told: Map<string, string> | undefined;
+	/** What `obligations` could answer per occurrence key when consumers last heard. */
+	let toldStatus: Map<string, string> | undefined;
 	let telling: ReturnType<typeof setTimeout> | undefined;
 	const m = () => (model ??= new Money(new Store(options.file ?? join(dataDir(), "money.sqlite")), now, dataDir, options.locale ?? macLocale));
 	const w = world({
@@ -548,17 +551,22 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 
 	/**
 	 * After a write has committed (a later tick), tells `attributions` consumers which subject and
-	 * context ids may answer differently now; many ids at once say "anything may have changed".
+	 * context ids may answer differently now, and `obligations` consumers which occurrence keys;
+	 * many ids at once say "anything may have changed".
 	 */
 	function tellLater(ctx: Context) {
-		if (telling || !told) return;
+		if (telling || !told || !toldStatus) return;
 		telling = setTimeout(() => {
 			telling = undefined;
-			if (!model || !told) return;
+			if (!model || !told || !toldStatus) return;
 			const after = fingerprints(model);
 			const ids = changedIds(told, after);
 			told = after;
 			if (ids.length) ctx.services.notify(ATTRIBUTIONS, ids.length > IDS_LIMIT ? undefined : { ids });
+			const status = statusFingerprints(model);
+			const keys = changedIds(toldStatus, status);
+			toldStatus = status;
+			if (keys.length) ctx.services.notify(OBLIGATIONS_SERVICE, keys.length > SIGNAL_LIMIT ? undefined : { ids: keys });
 		}, 0);
 		(telling as { unref?: () => void }).unref?.();
 	}
@@ -621,6 +629,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			}
 			if (ctx.capabilities.has("services.changes")) {
 				told = fingerprints(mm);
+				toldStatus = statusFingerprints(mm);
 				mm.store.onWrite = () => tellLater(ctx);
 			}
 		},
@@ -638,6 +647,11 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				// Money keeps nothing for a caller.
 				forget: () => {},
 			},
+			// Whether World's schedule occurrences are paid (docs/architecture.md, "The obligations service").
+			[OBLIGATIONS_SERVICE]: {
+				methods: { status: (params) => obligationStatus(m(), statusParams(params)) },
+				forget: () => {},
+			},
 		},
 		prepare: () => ({ ready: true }),
 		stop() {
@@ -646,6 +660,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			if (telling) clearTimeout(telling);
 			telling = undefined;
 			told = undefined;
+			toldStatus = undefined;
 			model?.store.close();
 			model = undefined;
 			context = undefined;
