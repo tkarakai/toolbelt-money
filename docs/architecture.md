@@ -153,9 +153,11 @@ currency of its chart of accounts: …").
 **Choices** of two to four short options are segmented controls (`appearance: "segmented"`,
 `ui.segmented-field`, optional; a dropdown on older hosts): In or out, Receivable or payable, and a
 ledger account's Income or expense. Columns that matter on a phone fold under the title when
-ToolBelt drops them for width (`fold`): the register's Date, Due, Last used and a chart's
-Currency. A folded value stays whole and the line it joins gives way, so Financial accounts'
-Cleared doesn't fold: the kind under the name reads better on a phone.
+ToolBelt drops them for width (`fold`): the register's Date, counterparties' Last used and a
+chart's Currency. A folded value stays whole and the line it joins gives way, so Financial
+accounts' Cleared doesn't fold (the kind under the name reads better on a phone), nor does Monetary
+obligations' Due: the line under its title already says how soon ("67 days overdue"), which a
+folded "Due Oct 15" would push out.
 
 On screen every amount reads as the financial account sees it: negative is money out of it, "+"
 money in. A money field holds no sign, so a journal entry's direction is its **In or out** field

@@ -1297,7 +1297,7 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 				id: "obligations",
 				columns: [
 					{ key: "title", title: L.obligation, grow: true, minWidth: 150 },
-					{ key: "due", title: L.due, width: 128, priority: 5, fold: true },
+					{ key: "due", title: L.due, width: 128, priority: 5 },
 					{ key: "amount", title: L.original, align: "right", width: 124, optional: true, priority: 9 },
 					{ key: "outstanding", title: L.outstanding, align: "right", width: 124, priority: 1 },
 					{ key: "status", title: L.status, width: 116, optional: true, priority: 8 },

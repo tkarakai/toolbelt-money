@@ -991,7 +991,7 @@ test("two to four exclusive options are segmented; columns kept on a phone fold 
 	await event(O, "dialog-close", {});
 	const folded = (s: string, id?: string) => table(s, id).columns.filter((c: any) => c.fold).map((c: any) => c.key);
 	expect(folded(T)).toEqual(["date"]);
-	expect(folded(O)).toEqual(["due"]);
+	expect(folded(O)).toEqual([]); // the line under the title already says how soon
 	expect(folded(C)).toEqual(["last"]);
 });
 
