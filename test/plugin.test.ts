@@ -59,11 +59,11 @@ beforeEach(() => {
 	subjects = [...WORLD];
 	details = undefined;
 });
-afterEach(() => {
+afterEach(async () => {
 	// Every screen rendered in a test matched the declaration, and every message passed the host's checks.
 	const rejected = host?.rejected ?? [];
 	const invalid = host?.invalid ?? [];
-	host?.close();
+	await host?.close();
 	host = undefined;
 	rmSync(dir, { recursive: true, force: true });
 	expect(rejected).toEqual([]);
@@ -173,6 +173,9 @@ test("transactions list newest first, grouped by month, with signed amounts and 
 	const form = milk.pane.find((n: any) => n.type === "form");
 	expect(fields(form)).toMatchObject({ counterparty: "Greenleaf Market", amount: usd(1299), flow: "out", date: "2026-12-10", category: ids().groceries, account: ids().checking, subject: "", context: "", classified: false, cleared: false, notes: "Milk and bread" });
 	expect(card(milk.pane, "Postings").actions.map((a: any) => a.id)).toEqual(["add-split", "split-attribution"]);
+	// Add is a plus; Split attribution is named on the section's header (`ui.section-button-label`).
+	expect(card(milk.pane, "Postings").actions).toMatchObject([{ icon: "plus" }, { label: "Split attribution", icon: "split", showLabel: true }]);
+	expect(card(milk.pane, "Postings").actions[0].showLabel).toBeUndefined();
 	// One category with one portion: its attribution is in the form, not a card.
 	expect(card(milk.pane, "Attribution")).toBeUndefined();
 	expect(card(milk.pane, "Documents").actions.map((a: any) => a.id)).toEqual(["add-receipt"]);
@@ -599,6 +602,10 @@ test("obligations: New adds an invoice; settling from a transaction or the oblig
 	expect(settled.error).toBeUndefined();
 	expect(card(table(T).rows[0].pane, "Settles").children[0].items).toMatchObject([{ title: "Bluefin Design Co · INV-1042", meta: "$2,000.00" }]);
 	expect(plain(inv())).toMatchObject({ outstanding: "$2,500.00", status: "Partly settled" });
+	// The obligation's drawer names its sections' main actions, outlined.
+	expect(card(inv().pane, "Settlements").actions).toMatchObject([{ id: "settle-obligation", label: "Settle with a journal entry", showLabel: true }]);
+	expect(card(inv().pane, "Settlements").actions[0].primary).toBeUndefined();
+	expect(card(inv().pane, "Adjustments").actions).toMatchObject([{ id: "add-adjustment", label: "Add adjustment", showLabel: true }]);
 	// A fee raises what it claims; the rest is settled from the obligation's drawer.
 	await event(O, "add-adjustment", { rowId: inv().id });
 	await draft(O, "adjustment-draft", "amount", "50");
@@ -1075,7 +1082,7 @@ test("World: the person's chart takes Me once; without World the screens keep th
 	expect(withMoney((m) => m.charts()[0].entity)).toBe("1");
 	const id = table().rows[0].id;
 	await event(T, "field", { form: "transaction", field: "subject", value: "Honda Civic", rowId: id });
-	host!.close();
+	await host!.close();
 	// World is gone: the name stays.
 	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), {});
 	await host.hello(CAPS.filter((c) => c !== "services" && c !== "services.changes"));
@@ -1084,7 +1091,7 @@ test("World: the person's chart takes Me once; without World the screens keep th
 	expect(subjectField().value).toBe("2");
 	expect(subjectField().options.find((o: any) => o.value === "2").label).toBe("Honda Civic");
 	expect((await event(T, "field", { form: "transaction", field: "subject", value: "Summer trip", rowId: id })).error).toContain("World isn't connected");
-	host.close();
+	await host.close();
 	// World renames it and says so: Money asks again and remembers the new name.
 	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), { services: { subjects: world() } });
 	await host.hello(CAPS);
@@ -1171,7 +1178,9 @@ test("World's schedules: expected flows on Obligations, obligations once due, a 
 	const pay = () => row(T, "Jordan Lee");
 	expect(card(pay().pane, "Settles").actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-transaction"]);
 	// The suggestion is the drawer's main move: a labelled, filled button, not a quiet icon.
-	expect(card(pay().pane, "Settles").actions[0]).toMatchObject({ label: "Settle it", primary: true });
+	expect(card(pay().pane, "Settles").actions[0]).toMatchObject({ label: "Settle it", primary: true, showLabel: true });
+	// Beside it, the plain Settle stays an icon.
+	expect(card(pay().pane, "Settles").actions[1].showLabel).toBeUndefined();
 	expect(card(pay().pane, "Settles").children[0].text).toBe("Looks like it pays Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1.");
 	// An agent's Settle it says what it settles, how much and with which payment, before the person allows it.
 	const before = withMoney((m) => m.store.all("settlement").length);
@@ -1202,6 +1211,9 @@ test("World's schedules: expected flows on Obligations, obligations once due, a 
 	// …and the reverts revert: the settlement and the attribution come back.
 	for (const r of [...undoSettles.records!, ...undoAttribution.records!]) expect((await host!.revert({ ...r, name: "settle-suggested", revert: r.revert })).error).toBeUndefined();
 	expect(card(pay().pane, "Settles").actions.map((a: any) => a.id)).toEqual(["settle-transaction"]);
+	// Alone, Settle is named, outlined: its check mark alone would read as a status.
+	expect(card(pay().pane, "Settles").actions[0]).toMatchObject({ label: "Settle", showLabel: true });
+	expect(card(pay().pane, "Settles").actions[0].primary).toBeUndefined();
 	expect(withMoney((m) => m.portions(Number(pay().id), 2))).toMatchObject([{ subject: "30", context: "50", unclassified: false }]);
 	expect(owed().map((r: any) => text(r.cells.title))).toEqual(["Jordan Lee · Rent, Nov 2026"]);
 	// World raises the rent from Feb 1: the incurred months stay, the future ones follow.
@@ -1211,13 +1223,13 @@ test("World's schedules: expected flows on Obligations, obligations once due, a 
 	expect(upcoming()!.rows.map((r: any) => text(r.cells.amount))).toEqual(["$2,000.00", "$2,100.00", "$2,100.00"]);
 	expect(withMoney((m) => m.obligations().map((o) => o.amount))).toEqual([200_000, 200_000]);
 	// Without World, what was generated stays, as last seen.
-	host!.close();
+	await host!.close();
 	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), {});
 	await host.hello(CAPS.filter((c) => c !== "services" && c !== "services.changes"));
 	await host.open(O);
 	expect(upcoming()!.rows).toHaveLength(3);
 	expect(walk(tree(O)).filter((n) => n.type === "text").map((n) => n.text)).toContain("Expected flows as last seen: World isn't connected.");
-	host.close();
+	await host.close();
 	// A new day with World: January's rent comes due, once; then World deletes the schedule, and the rest is void.
 	clock = Date.parse("2027-01-02T09:00:00");
 	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), { services: { subjects: world() } });
@@ -1328,7 +1340,7 @@ test("attributions: a committed change tells consumers which subjects and contex
 	await settle();
 	expect(host!.serviceNotifies.at(-1)).toEqual({ service: "attributions", ids: ["5"] });
 	// Without services.changes, nothing is sent.
-	host!.close();
+	await host!.close();
 	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), { services: { subjects: world() } });
 	await host.hello(CAPS.filter((c) => c !== "services.changes"));
 	await host.open(T);
@@ -1417,7 +1429,7 @@ test("a sandboxed profile starts with the fictional sample once; receipts only s
 	await event(T, "open-document", { rowId: garage.id, item: receipts[0].id });
 	expect(opened).toEqual([]);
 	expect(host!.messages.some((x: any) => x.type === "toast" && x.text.startsWith("Sandbox: Money would open"))).toBe(true);
-	host!.close();
+	await host!.close();
 	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), { sandbox: true });
 	await host.hello(CAPS);
 	await host.open(T);

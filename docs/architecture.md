@@ -157,7 +157,16 @@ ToolBelt drops them for width (`fold`): the register's Date, counterparties' Las
 chart's Currency. A folded value stays whole and the line it joins gives way, so Financial
 accounts' Cleared doesn't fold (the kind under the name reads better on a phone), nor does Monetary
 obligations' Due: the line under its title already says how soon ("67 days overdue"), which a
-folded "Due Oct 15" would push out.
+folded "Due Oct 15" would push out. A folded value keeps its cell's tone (ToolBelt 0.51.0), but a
+red date still says less than the words it would cut ("Receivable · 6… · Due Oct 15").
+
+**Drawer sections' buttons** are icons with their label as a tooltip, except where an icon alone
+doesn't say what it does (`showLabel`, `ui.section-button-label`, optional; older hosts draw the
+icon alone): a suggested settlement's Settle it (filled, `primary`, the section's main action),
+Settles' Settle when there is no suggestion (its check mark alone reads as a status), Postings'
+Split attribution (Add posting beside it is a plus), and a monetary obligation's Settle with a
+journal entry and Add adjustment (outlined). A long label moves the buttons under the section's
+title, at the right.
 
 On screen every amount reads as the financial account sees it: negative is money out of it, "+"
 money in. A money field holds no sign, so a journal entry's direction is its **In or out** field
@@ -525,9 +534,9 @@ financial account first" without accounts, else what N and T do.
   a transfer the `transfer` form and **Other side**. Then **Postings** (Add posting, Split
   attribution; each posting's Edit and Remove), **Attribution** when a posting has several
   portions or there are several postings (each portion's Edit, Split off, Remove), **Settles**
-  (Settle a monetary obligation; each settlement's Remove; while `suggested`, "Looks like it pays
-  Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1." and Settle it, the
-  card's primary button),
+  (Settle, which opens Settle a monetary obligation; each settlement's Remove; while `suggested`,
+  "Looks like it pays Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1." and
+  Settle it, the card's filled, labelled button),
   **Documents** (Add document; Open, Show in Finder, Edit, Remove).
 
 **Financial accounts** (`screen:accounts`): the table `accounts`, Financial account (its kind
