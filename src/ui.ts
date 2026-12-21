@@ -1070,11 +1070,11 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 				columns: [
 					{ key: "title", title: L.obligation, grow: true, minWidth: 180 },
 					{ key: "context", title: L.context, width: 150, optional: true, priority: 7 },
-					{ key: "direction", title: L.direction, width: 110, optional: true, priority: 8 },
+					{ key: "direction", title: L.direction, width: 100, optional: true, priority: 8 },
 					{ key: "due", title: L.due, width: 130 },
 					{ key: "amount", title: L.original, align: "right", width: 120, optional: true, priority: 9 },
 					{ key: "outstanding", title: L.outstanding, align: "right", width: 120 },
-					{ key: "status", title: L.status, width: 130, optional: true },
+					{ key: "status", title: L.status, width: 120, optional: true },
 				],
 				actions: ui.rowActions("obligations"),
 				rows: shown.map((o) => obligationRow(n, o, ctx)),
