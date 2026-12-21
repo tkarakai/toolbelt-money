@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "id": "money",
   "name": "Money",
-  "description": "Your accounts, transactions and balances, typed in: payees, categories, transfers between accounts and links to receipts, in one home currency, with a history of every change.",
+  "description": "Your money, typed in: charts of accounts for you and any business you run, bank, card, cash and loan accounts, transactions with their splits and what each part was for, counterparties, invoices and other money owed, and links to receipts, in one home currency, with a history of every change. With World, it says which people, things and projects money was for.",
   "icon": "wallet",
   "version": "0.0.0",
   "protocol": 3,
@@ -33,7 +33,18 @@
       "ui.history-created",
       "navigate",
       "ui.list-open",
-      "agent.required-fields"
+      "agent.required-fields",
+      "services",
+      "services.changes"
+    ]
+  },
+  "services": {
+    "uses": [
+      {
+        "id": "subjects",
+        "api": "1.1",
+        "purpose": "Say which of your people, things, projects and events (from World) money was for, whose books a chart is, and who a counterparty is. Money only reads from World: it sends none of its own data."
+      }
     ]
   },
   "data": {
@@ -54,9 +65,15 @@
       "role": "content"
     },
     {
-      "id": "payees",
-      "title": "Payees",
+      "id": "counterparties",
+      "title": "Counterparties",
       "icon": "store",
+      "role": "content"
+    },
+    {
+      "id": "obligations",
+      "title": "Obligations",
+      "icon": "file-text",
       "role": "content"
     },
     {

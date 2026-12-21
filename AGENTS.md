@@ -24,11 +24,14 @@ documents accurate when behavior or contracts change; write maintenance referenc
 - Data is SQLite (`bun:sqlite`) in the plugin's data folder. Keep the plugin id, the data schema
   and settings keys stable; schema changes need a migration. Facts are never overwritten: an edit
   adds a revision that records when the fact was true and when it was recorded.
+- Concepts use LifeOR2's finance names (chart of accounts, ledger account, financial account, journal
+  entry, posting, attribution, counterparty, obligation, …; see the glossary in
+  docs/architecture.md). Screen words live only in `src/labels.ts`.
 - Amounts are integers in the home currency's minor unit. Never store or sum floats.
 - Receipts are links to the person's files where they are. Never copy, move, rename or change
   those files.
-- Links to World (payees, accounts, transactions to World's things and arrangements) are planned
-  as a `subjects` service use; until then Money stands alone and provides no service.
+- World is optional: Money uses its `subjects` service (src/world.ts) and keeps the names last seen,
+  so every screen works without it. Money provides no service yet.
 - One person's data: no accounts or sharing. Tests and fixtures use fictional people and
   businesses, never the person's own data.
 - Run `bun run typecheck` and `bun test`. Check the UI in ToolBelt's plugin development mode with a
