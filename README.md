@@ -21,7 +21,7 @@ like. Archive (A) keeps a closed account out of the way; one without transaction
 **Transactions** is every transaction, newest first, grouped by month. Press **N** for a new one:
 the account, the counterparty, the amount, the day (today or earlier), the category, and, if you
 use World, what it was for (a subject, such as your car) and what it was part of (a context, such
-as the car lease or a trip; picking a context can suggest its subject). An amount without a sign
+as the car lease or a trip; picking an arrangement suggests what it is about). An amount without a sign
 is money out, unless its category is income; write "+" for money in (a refund). Amounts can be
 written as you like: "1,234.56", "1.234,56", "$45", "(12.50)". **C** marks one cleared.
 

@@ -1,6 +1,6 @@
 // Money's screens on the SDK's fake host: every render is checked against the declaration (the map
 // agents read), and every change goes through the events the person's screen or an agent sends.
-// World is a fake `subjects` service; its things, arrangements and happenings are fictional.
+// World is a fake `subjects` service (API 1.4); its things, arrangements and happenings are fictional.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,8 +22,10 @@ const O = surface(OBLIGATIONS);
 const S = surface(SETTINGS);
 
 /** World's subjects as the fake service answers them. */
+/** `about`: an arrangement's subject things, as `subjects.arrangements` (1.4) answers them in its roles. */
 type Subject = { id: string; type: string; name: string; self?: boolean; about?: string[] };
-const subject = (s: Subject) => ({ typeLabel: s.type, label: s.name, kind: "x", kindLabel: "X", icon: "circle", archived: false, self: false, screen: "things", ...s });
+const subject = ({ about: _, ...s }: Subject) => ({ typeLabel: s.type, label: s.name, kind: "x", kindLabel: "X", icon: "circle", archived: false, self: false, screen: "things", ...s });
+const arrangement = (s: Subject) => ({ id: s.id, name: s.name, label: s.name, roles: [{ id: "r1", name: "Vehicle", participation: "subject", things: s.about ?? [] }, { id: "r2", name: "Lessor", participation: "participant", things: ["1"] }], terms: [] });
 let subjects: Subject[] = [];
 const WORLD: Subject[] = [
 	{ id: "1", type: "thing", name: "Me", self: true },
@@ -32,8 +34,10 @@ const WORLD: Subject[] = [
 	{ id: "4", type: "happening", name: "Summer trip" },
 	{ id: "5", type: "thing", name: "Northwind Studio" },
 ];
-const world = (): FakeService => ({
+const world = (api = "1.4.0"): FakeService => ({
+	state: { state: "available", provider: { id: "world", name: "World", version: "0.4.0", api } },
 	methods: {
+		arrangements: () => ({ arrangements: subjects.filter((s) => s.type === "arrangement").map(arrangement) }),
 		list: () => ({ subjects: subjects.map(subject) }),
 		get: (p) => ({ subjects: subjects.filter((s) => (p as { ids: string[] }).ids.includes(s.id)).map(subject) }),
 	},
@@ -93,9 +97,9 @@ function company(m: Money) {
 	m.addCounterparty({ name: "Bluefin Design Co", ledger: m.categoryNamed("Sales", studio.id)!.id });
 }
 
-async function start(seed: (m: Money) => void = () => {}, options: { sandbox?: boolean; caps?: string[]; world?: boolean } = {}) {
+async function start(seed: (m: Money) => void = () => {}, options: { sandbox?: boolean; caps?: string[]; world?: boolean; api?: string } = {}) {
 	withMoney(seed);
-	host = fakeHost(moneyPlugin({ file, now: () => ++clock, open: (path, reveal) => void opened.push([path, reveal]), locale: () => "en-US" }), { sandbox: options.sandbox, services: options.world === false ? {} : { subjects: world() } });
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock, open: (path, reveal) => void opened.push([path, reveal]), locale: () => "en-US" }), { sandbox: options.sandbox, services: options.world === false ? {} : { subjects: world(options.api) } });
 	await host.hello(options.caps ?? CAPS);
 	for (const s of [T, A, C, O, S]) await host.open(s);
 	await host.idle();
@@ -252,6 +256,18 @@ test("New transaction: a subject and a context from World attribute it; picking 
 	expect(fields(r.pane.find((n: any) => n.type === "form"))).toMatchObject({ subject: "2", context: "3", classified: true });
 	// World names are remembered for when World isn't there.
 	expect(withMoney((m) => m.store.seen("2")?.name)).toBe("Honda Civic");
+	// A happening suggests nothing: World doesn't say who was in it.
+	await event(T, "new-transaction", {});
+	await draft(T, "transaction-draft", "context", "Summer trip");
+	expect(fields(dialogForm())).toMatchObject({ context: "4", subject: "" });
+});
+
+test("a World before subjects 1.4 isn't asked for arrangements, and a context suggests nothing", async () => {
+	await start(books, { api: "1.3.0" });
+	expect(host!.serviceCalls.map((c) => c.method)).toEqual(["list"]);
+	await event(T, "new-transaction", {});
+	await draft(T, "transaction-draft", "context", "Car lease");
+	expect(fields(dialogForm())).toMatchObject({ context: "3", subject: "" });
 });
 
 test("a refused Save says why in the dialog and adds nothing, not even the new counterparty", async () => {

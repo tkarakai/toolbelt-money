@@ -197,9 +197,9 @@ a removed posting's set goes; a sign flip flips every portion; one portion takes
 several, an increase goes to the unclassified portion (or a new one) and a decrease comes off the
 unclassified portion, then the last ones (`rescale`).
 
-Picking a context suggests a subject when none is chosen: the first of the context's `about` ids
-World answers. World's `subjects` doesn't answer `about` yet (proposed for 1.4), so until it does
-there's no suggestion. Beneficiaries will be shares of a portion; they aren't kept yet.
+Picking a context suggests a subject when none is chosen: for an arrangement, the first thing in its
+subject roles (`participation: "subject"`, from World's `arrangements`, subjects 1.4). A happening
+suggests nothing (World doesn't answer who was in it), nor does a World before 1.4. Beneficiaries will be shares of a portion; they aren't kept yet.
 
 ### Counterparties
 
@@ -250,8 +250,9 @@ arrangement, a counterparty's thing, a portion's subject and context, an obligat
 is optional (capabilities `services` and `services.changes`, both optional). `src/world.ts` keeps
 the catalog: `subjects.list { limit: 500, types: [thing, arrangement, happening], archived: true }`
 when the service becomes available (`onServiceState`), when World says its subjects changed
-(`onServiceChange`, ToolBelt 0.47 and later) and when a render finds it older than 30 seconds. It
-draws again when the answer changed. Money sends World nothing of its own.
+(`onServiceChange`, ToolBelt 0.47 and later) and when a render finds it older than 30 seconds.
+With a provider at 1.4 or later it also asks `subjects.arrangements {}` for each arrangement's
+subject things, for suggestions. It draws again when the answer changed. Money sends World nothing of its own.
 
 The names World last gave the subjects Money links to are kept in `seen` (World's fields write it
 when a subject is chosen; a catalog answer refreshes those already there), so without World the
