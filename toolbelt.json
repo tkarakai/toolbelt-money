@@ -1,0 +1,69 @@
+{
+  "formatVersion": 1,
+  "id": "money",
+  "name": "Money",
+  "description": "Your accounts, transactions and balances, typed in: payees, categories, transfers between accounts and links to receipts, in one home currency, with a history of every change.",
+  "icon": "wallet",
+  "version": "0.0.0",
+  "protocol": 3,
+  "agent": {
+    "access": "act"
+  },
+  "entry": "index.js",
+  "repo": "tkarakai/toolbelt-money",
+  "requires": {
+    "host": ">=0.41.0",
+    "bun": ">=1.3.0",
+    "platforms": [
+      "portable"
+    ]
+  },
+  "capabilities": {
+    "required": [
+      "ui.core",
+      "agent.declared-map",
+      "ui.rich-fields",
+      "ui.row-pane",
+      "ui.action-key",
+      "agent.lists"
+    ],
+    "optional": [
+      "event.unchanged",
+      "ui.history",
+      "ui.history-created",
+      "navigate",
+      "ui.list-open",
+      "agent.required-fields"
+    ]
+  },
+  "data": {
+    "schema": 1
+  },
+  "screens": [
+    {
+      "id": "transactions",
+      "title": "Transactions",
+      "icon": "receipt",
+      "default": true,
+      "role": "content"
+    },
+    {
+      "id": "accounts",
+      "title": "Accounts",
+      "icon": "landmark",
+      "role": "content"
+    },
+    {
+      "id": "payees",
+      "title": "Payees",
+      "icon": "store",
+      "role": "content"
+    },
+    {
+      "id": "settings",
+      "title": "Settings",
+      "icon": "settings",
+      "role": "settings"
+    }
+  ]
+}
