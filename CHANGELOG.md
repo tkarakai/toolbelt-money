@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.1.0 — 2026-12-21
 - First version, with LifeOR2's names on every screen (charts of accounts, ledger accounts, financial accounts, journal entries, postings, attribution, counterparties, monetary obligations, settlements, adjustments, expected flows). **Books**: a chart of accounts for you and one for each business you run, optionally linked to who it is in World. Each has its income and expense ledger accounts (under parent accounts one level deep, starting with a sensible set for a person or a business) and keeps every journal entry balanced, double-entry, without asking you about debits and credits. Books are kept by the day money moved.
 - **Financial accounts**: checking, savings, credit cards, cash, loans and others, grouped by chart of accounts, each with its opening balance and date, its balance and cleared balance, and each chart's total; optionally linked to the account's arrangement in World. Archive keeps a closed account out of the way.
 - **Journal entries**, each seen from one financial account: the financial account, the day (never in the future), the amount, the counterparty, the ledger account, notes and whether the bank has cleared it, newest first and grouped by month. Filter by financial account, ledger account (a parent takes those under it), counterparty, date and attribution; filtered to one financial account, each shows the balance after it. An amount without a sign is money out unless its ledger account is income. Mark cleared (C) and its revert.
