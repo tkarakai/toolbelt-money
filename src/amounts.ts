@@ -151,6 +151,10 @@ export function checkDate(v: string, label: string): string {
 export const dateWords = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 /** "December 2026" for a local date. */
 export const monthWords = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+/** "Jan 2027" for a local date: a monthly period's name. */
+export const periodWords = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", year: "numeric" });
+/** A local date `n` days later (earlier when negative), by the calendar. */
+export const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 export const listWords = (items: string[], and = "and") => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} ${and} ${items.at(-1)}`);
 

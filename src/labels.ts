@@ -4,6 +4,8 @@
 // may call them more plainly, as income and expense ledger accounts are "categories" for now.
 // The manifest's screen titles (toolbelt.json) repeat `SCREENS`: change both.
 
+const listOf = (items: string[]) => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+
 /** Nouns the screens and messages use for each concept. */
 export const N = {
 	chart: "chart",
@@ -44,6 +46,8 @@ export const N = {
 	Settlements: "Settlements",
 	adjustment: "adjustment",
 	Adjustments: "Adjustments",
+	expected: "expected flow",
+	Expected: "Expected flow",
 	Attribution: "Attribution",
 	portion: "portion",
 	Subject: "Subject",
@@ -80,6 +84,8 @@ export const ACCOUNT_KIND_LABELS = {
 /** What an obligation is from the reporting entity's side, and its derived status. */
 export const DIRECTION_LABELS = { receivable: "Owed to us", payable: "We owe" } as const;
 export const STATUS_LABELS = { open: "Open", partly: "Partly paid", paid: "Paid", overdue: "Overdue", void: "Void" } as const;
+/** The Status filter's option for expected flows (the Upcoming table). */
+export const UPCOMING_LABEL = "Upcoming";
 
 /** The names of the system ledger accounts every chart has (renamable). */
 export const SYSTEM_LEDGER_NAMES = {
@@ -188,6 +194,20 @@ export const L = {
 	unvoid: "Restore",
 	addDocument: "Add document",
 	addDocumentTitle: "Add document",
+	upcoming: "Upcoming",
+	expectedTitle: (reference: string, amount: string, direction: "receivable" | "payable", party: string, estimate: boolean) => `${reference}: ${estimate ? "about " : ""}${amount} ${direction === "receivable" ? "from" : "to"} ${party}`,
+	noAmount: "a variable amount",
+	nobody: "nobody",
+	estimate: "Estimate",
+	estimateHint: "A variable amount: World's estimate until you change it",
+	fromWorld: "From World",
+	schedule: "Schedule",
+	arrangementTerm: (arrangement: string, term: string) => `${term} · ${arrangement}`,
+	fromSchedule: (arrangement: string, term: string) => `From ${arrangement}'s ${term} in World.`,
+	together: (names: string[], direction: "receivable" | "payable") => (direction === "receivable" ? `${listOf(names)} owe it together.` : `Owed to ${listOf(names)} together.`),
+	otherCurrency: (terms: string[], currency: string) => `Not shown: ${listOf(terms)} ${terms.length === 1 ? "is" : "are"} in another currency than ${currency}.`,
+	suggested: "Looks like it pays",
+	settleSuggested: "Settle it",
 	settleWith: "Settle with a transaction",
 	settleWithTitle: "Settle with a transaction",
 	transaction: N.Transaction,

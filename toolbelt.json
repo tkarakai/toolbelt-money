@@ -43,7 +43,7 @@
       {
         "id": "subjects",
         "api": "1.1",
-        "purpose": "Say which of your people, things, projects and events (from World) money was for, whose books a chart is, and who a counterparty is. Money only reads from World: it sends none of its own data."
+        "purpose": "Say which of your people, things, projects and events (from World) money was for, and turn World's schedules (rent, premiums) into expected payments and bills. Money sends World none of its data."
       }
     ]
   },
