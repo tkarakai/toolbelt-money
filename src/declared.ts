@@ -51,7 +51,7 @@ export const transactionFacts = (f: { cleared: boolean; transfer: boolean; split
 	Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 export const accountFacts = (a: { archived: boolean }, used: boolean): Facts => ({ ...(a.archived && { archived: true }), ...(used && { used: true }) });
 export const obligationFacts = (o: { void: boolean; estimate?: boolean; occurrence: string | null }, settled: boolean, paid: boolean): Facts => ({ ...(o.void && { void: true }), ...(settled && { settled: true }), ...(paid && { paid: true }), ...(o.estimate && { estimate: true }), ...(o.occurrence !== null && { scheduled: true }) });
-export const expectedFacts = (e: { estimate: boolean }): Facts => ({ ...(e.estimate && { estimate: true }) });
+export const expectedFacts = (e: { estimate: boolean }): Facts => ({ expected: true, ...(e.estimate && { estimate: true }) });
 export const ledgerFacts = (f: { used: boolean; first: boolean; last: boolean; fixed: boolean }): Facts => Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 export const chartFacts = (f: { used: boolean; first: boolean; last: boolean; only: boolean }): Facts => Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 
@@ -170,20 +170,17 @@ export const ui = declarePlugin({
 			tables: { counterparties: { row: `A ${N.counterparty}, titled by its name.`, forms: ["counterparty"] } },
 		},
 		[surface(OBLIGATIONS)]: {
-			purpose: `${N.Obligations} (invoices; World's schedules once due), grouped by overdue, due within a week and later, with what is outstanding. ${N.Expecteds}: what schedules predict.`,
+			purpose: `${N.Obligations} (invoices; World's schedules once due) by overdue, next 7 days and later, with what's outstanding; then ${N.expecteds}.`,
 			filters: {
 				status: { label: L.statusFilter, options: STATUS_OPTIONS },
 				direction: { label: L.directionFilter, options: DIRECTION_OPTIONS },
 				chart: { label: L.chart, options: { vocabulary: "charts" } },
 			},
 			tables: {
-				expected: {
-					row: `An ${N.expected} from a World ${N.schedule}: the term and its period, the amount from the ${N.entity}'s side and the other party ("Rent, Jan 2027: €1,200.00 to Mr. Kovacs"), its arrangement and day. It becomes a ${N.obligation} on its day. Read only: change the schedule in World.`,
-					facts: { estimate: { describe: "A variable amount: World's estimate." } },
-				},
 				obligations: {
-					row: `A ${N.obligation}, titled by its ${N.counterparty} and reference, with its context, due date, amount, outstanding and status (derived).`,
+					row: `A ${N.obligation}, titled by its ${N.counterparty} and reference, with its context, due date, amount, outstanding and status (derived). The last group, ${N.Expecteds}, holds what World's ${N.schedule}s predict for the next 90 days (the expected fact), titled the same way ("Jordan Lee · Rent, Jan 2027"), with the amount from the ${N.entity}'s side.`,
 					facts: {
+						expected: { describe: `An ${N.expected}: not owed yet. It becomes a ${N.obligation} on its day. Read only: change the ${N.schedule} in World.` },
 						void: { describe: "Void: kept, owes nothing." },
 						settled: { describe: `Some of it is settled: its ${N.chart} and direction stay.` },
 						paid: { describe: "Nothing is outstanding." },
@@ -265,15 +262,15 @@ export const ui = declarePlugin({
 		// ── Obligations ──
 		"new-obligation": { effect: "view", label: L.newObligation, on: `toolbar:${OBLIGATIONS}`, opens: "obligation-new", icon: "plus", primary: true, key: "n", describe: `Adds a ${N.obligation} (an invoice issued or received). It opens its dialog, whose Save adds it.` },
 		"save-obligation": { effect: "write", describe: `The New ${N.obligation} dialog's Save.` },
-		"settle-obligation": { effect: "view", label: L.settleWith, on: ["rows:obligations", "details:obligations"], when: { void: false, paid: false }, opens: "settle-obligation", icon: "badge-check", key: "s", describe: `Records that a ${N.entry} paid it, wholly or in part. It opens its dialog, whose Save records the ${N.settlement}.` },
+		"settle-obligation": { effect: "view", label: L.settleWith, on: ["rows:obligations", "details:obligations"], when: { void: false, paid: false, expected: false }, opens: "settle-obligation", icon: "badge-check", key: "s", describe: `Records that a ${N.entry} paid it, wholly or in part. It opens its dialog, whose Save records the ${N.settlement}.` },
 		"save-settle-obligation": { effect: "write", describe: `The Settle dialog's Save: records the ${N.settlement}.` },
-		"add-adjustment": { effect: "view", label: L.addAdjustment, on: "details:obligations", opens: "adjustment-new", icon: "plus-minus", describe: `Changes what it claims: a credit (negative) or a fee (positive). It opens the ${L.addAdjustmentTitle} dialog, whose Save adds it.` },
+		"add-adjustment": { effect: "view", label: L.addAdjustment, on: "details:obligations", when: { expected: false }, opens: "adjustment-new", icon: "plus-minus", describe: `Changes what it claims: a credit (negative) or a fee (positive). It opens the ${L.addAdjustmentTitle} dialog, whose Save adds it.` },
 		"save-adjustment": { effect: "write", describe: `The ${L.addAdjustmentTitle} dialog's Save.` },
 		"remove-adjustment": { effect: "destructive", label: L.remove, on: "items:adjustments", confirm: `Remove this ${N.adjustment}?`, icon: "x", tone: "destructive" },
-		"add-document": { effect: "view", label: L.addDocument, on: "details:obligations", opens: "document-new", icon: "file-plus", describe: `Links the invoice or another file to it, where the file is. It opens the ${L.addDocumentTitle} dialog.` },
-		void: { effect: "write", label: L.voidIt, on: "rows:obligations", when: { void: false }, icon: "ban", revertible: true, describe: "Marks it void: kept, owes nothing (an invoice cancelled)." },
+		"add-document": { effect: "view", label: L.addDocument, on: "details:obligations", when: { expected: false }, opens: "document-new", icon: "file-plus", describe: `Links the invoice or another file to it, where the file is. It opens the ${L.addDocumentTitle} dialog.` },
+		void: { effect: "write", label: L.voidIt, on: "rows:obligations", when: { void: false, expected: false }, icon: "ban", revertible: true, describe: "Marks it void: kept, owes nothing (an invoice cancelled)." },
 		unvoid: { effect: "write", label: L.unvoid, on: "rows:obligations", when: { void: true }, icon: "rotate-ccw", revertible: true },
-		"delete-obligation": { effect: "destructive", label: L.delete, on: "rows:obligations", confirm: `Delete this ${N.obligation} for good, with its ${N.settlements} and ${N.adjustments}? The ${N.entries} stay.`, icon: "trash-2", tone: "destructive" },
+		"delete-obligation": { effect: "destructive", label: L.delete, on: "rows:obligations", when: { expected: false }, confirm: `Delete this ${N.obligation} for good, with its ${N.settlements} and ${N.adjustments}? The ${N.entries} stay.`, icon: "trash-2", tone: "destructive" },
 		// ── Settings ──
 		"new-chart": { effect: "view", label: L.newChart, on: `page:${SETTINGS}`, opens: "chart", icon: "plus", describe: `Adds a ${N.chart} for a ${N.entity} (a company), in a currency, with default income and expense ${N.ledgers}. It opens its dialog, whose Save adds it.` },
 		"edit-chart": { effect: "view", label: L.edit, on: "rows:charts", opens: "chart", icon: "pencil", inline: true, describe: `Changes the name, ${N.entity} or (before it has ${N.entries}) currency of a ${N.chart}.` },
@@ -397,7 +394,7 @@ export const ui = declarePlugin({
 		"account-draft": { effect: "view", fields: ACCOUNT_FIELDS },
 		counterparty: { effect: "write", fields: COUNTERPARTY_FIELDS },
 		"counterparty-draft": { effect: "view", fields: COUNTERPARTY_FIELDS },
-		obligation: { effect: "write", fields: OBLIGATION_FIELDS },
+		obligation: { effect: "write", when: { expected: false }, fields: OBLIGATION_FIELDS },
 		"obligation-draft": { effect: "view", fields: OBLIGATION_FIELDS },
 		// ── Settings ──
 		"chart-draft": {

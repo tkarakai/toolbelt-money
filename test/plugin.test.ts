@@ -546,6 +546,26 @@ test("receipts link files where they are: Add, Open, Show in Finder, Edit and Re
 
 // ── Obligations ──
 
+test("an urgency group's total adds only one way: owed to the person and owed by them are never summed", async () => {
+	await start(company);
+	const add = async (direction: string, counterparty: string, reference: string, amount: string) => {
+		await event(O, "new-obligation", {});
+		await draft(O, "obligation-draft", "direction", direction);
+		await draft(O, "obligation-draft", "chart", "Northwind Studio Ltd");
+		await draft(O, "obligation-draft", "counterparty", counterparty);
+		await draft(O, "obligation-draft", "reference", reference);
+		await draft(O, "obligation-draft", "amount", amount);
+		await draft(O, "obligation-draft", "due", "2026-12-23");
+		expect((await event(O, "save-obligation", { dialog: "obligation-new" })).error).toBeUndefined();
+	};
+	await add("receivable", "Bluefin Design Co", "INV-1042", "4500");
+	await add("receivable", "Bluefin Design Co", "INV-1043", "500");
+	expect(row(O, "Bluefin Design Co · INV-1042").group[0].summary).toMatchObject({ label: "Outstanding", value: "$5,000.00" });
+	await add("payable", "Pixelworks Cloud", "PX-77", "89");
+	expect(row(O, "Bluefin Design Co · INV-1042").group[0].summary).toBeUndefined();
+	expect(tree(O).summary).toBe("Receivable $5,000.00 · Payable $89.00");
+});
+
 test("obligations: New adds an invoice; settling from a transaction or the obligation pays it in part or in full; status is derived", async () => {
 	await start(company);
 	await event(O, "new-obligation", {});
@@ -799,7 +819,10 @@ test("a chart in another currency: its amounts carry its symbol; money doesn't m
 	expect(tree().dialog.description).toBe("Studio current account is in EUR, Everyday checking in USD: moving money between currencies comes later.");
 	await draft(T, "transfer-draft", "amount", "100");
 	expect(fields(dialogForm()).amount).toEqual({ minor: 10_000, currency: "EUR" });
+	// Save waits for a pair it can move; an agent's Save is still refused, and the dialog says why once.
+	expect(tree().dialog.actions.find((a: any) => a.id === "save-transfer")).toMatchObject({ disabled: true });
 	expect((await event(T, "save-transfer", { dialog: "transfer-new" })).error).toBe("Moving money between currencies comes later: Studio current account is in EUR, Everyday checking in USD.");
+	expect(tree().dialog.children.filter((n: any) => n.type === "text" && n.tone === "danger")).toEqual([]);
 	await event(T, "dialog-close", {});
 	// A transaction on the studio's account is in euros; a money field in dollars is refused.
 	await event(T, "new-transaction", {});
@@ -935,7 +958,13 @@ const leaseDetail = (timeline: unknown[] | null = [{ from: "", until: "", fields
 	],
 	terms: timeline ? [{ id: "100", type: "commitment-schedule", typeLabel: "Commitment schedule", name: "Rent", notes: "", reads: "", timeline }] : [],
 });
-const upcoming = () => walk(tree(O)).find((n) => n.type === "table" && n.id === "expected");
+/** Monetary obligations' rows in its last group, Expected flows (undefined without any). */
+const upcoming = (): { rows: any[] } | undefined => {
+	const rows = table(O, "obligations").rows.filter((r: any) => r.group?.[0]?.id === "expected");
+	return rows.length ? { rows } : undefined;
+};
+/** Monetary obligations' rows that are owed (not expected flows). */
+const owed = () => table(O, "obligations").rows.filter((r: any) => r.group?.[0]?.id !== "expected");
 
 test("World's schedules: expected flows on Obligations, obligations once due, a payment suggested and settled with its attribution", async () => {
 	subjects = [...WORLD, ...LEASE_THINGS];
@@ -943,18 +972,23 @@ test("World's schedules: expected flows on Obligations, obligations once due, a 
 	await start(books);
 	await host!.idle();
 	// The books start on Nov 1: November's and December's rent are obligations, due and unpaid.
-	expect(table(O, "obligations").rows.map(plain)).toEqual([
+	expect(owed().map(plain)).toEqual([
 		{ title: "Jordan Lee · Rent, Nov 2026", due: "Nov 1, 2026", amount: "$2,000.00", outstanding: "$2,000.00", status: "Overdue" },
 		{ title: "Jordan Lee · Rent, Dec 2026", due: "Dec 1, 2026", amount: "$2,000.00", outstanding: "$2,000.00", status: "Overdue" },
 	]);
-	expect(table(O, "obligations").rows.map((r: any) => sub(r.cells.title))).toEqual(["Receivable · 48 days overdue · Harbor View lease", "Receivable · 18 days overdue · Harbor View lease"]);
+	expect(owed().map((r: any) => sub(r.cells.title))).toEqual(["Receivable · 48 days overdue · Harbor View lease", "Receivable · 18 days overdue · Harbor View lease"]);
 	expect(tree(O).summary).toBe("Receivable $4,000.00 · Expected in +$6,000.00");
-	expect(upcoming().rows.map(plain)).toEqual([
-		{ title: "Rent, Jan 2027: $2,000.00 from Jordan Lee & Priya Shah", due: "Jan 1, 2027", amount: "+$2,000.00" },
-		{ title: "Rent, Feb 2027: $2,000.00 from Jordan Lee & Priya Shah", due: "Feb 1, 2027", amount: "+$2,000.00" },
-		{ title: "Rent, Mar 2027: $2,000.00 from Jordan Lee & Priya Shah", due: "Mar 1, 2027", amount: "+$2,000.00" },
+	expect(upcoming()!.rows.map(plain)).toEqual([
+		{ title: "Jordan Lee & Priya Shah · Rent, Jan 2027", due: "Jan 1, 2027", amount: "$2,000.00", outstanding: "$2,000.00", status: "Expected" },
+		{ title: "Jordan Lee & Priya Shah · Rent, Feb 2027", due: "Feb 1, 2027", amount: "$2,000.00", outstanding: "$2,000.00", status: "Expected" },
+		{ title: "Jordan Lee & Priya Shah · Rent, Mar 2027", due: "Mar 1, 2027", amount: "$2,000.00", outstanding: "$2,000.00", status: "Expected" },
 	]);
-	expect(upcoming().rows.map((r: any) => sub(r.cells.title))).toEqual(["Harbor View lease", "Harbor View lease", "Harbor View lease"]);
+	expect(upcoming()!.rows.map((r: any) => sub(r.cells.title))).toEqual(["Receivable · In 13 days · Harbor View lease", "Receivable · In 44 days · Harbor View lease", "Receivable · In 72 days · Harbor View lease"]);
+	// One table, so a phone (or a short window) still shows what's owed: the expected flows follow as its last group.
+	expect(walk(tree(O)).filter((n) => n.type === "table").map((n) => n.id)).toEqual(["obligations"]);
+	expect(table(O, "obligations").rows.map((r: any) => r.group[0].label)).toEqual(["Overdue", "Overdue", "Expected flows · next 90 days", "Expected flows · next 90 days", "Expected flows · next 90 days"]);
+	// Read only: an expected flow offers none of an obligation's actions, and its fields can't be set.
+	expect(upcoming()!.rows.map((r: any) => r.actions ?? [])).toEqual([[], [], []]);
 	expect(withMoney((m) => m.counterpartyNamed("Jordan Lee")?.subject)).toBe("20");
 	// Jordan pays December's rent: the drawer suggests it, and Settle it settles it and attributes the payment.
 	await event(T, "new-transaction", {});
@@ -964,26 +998,28 @@ test("World's schedules: expected flows on Obligations, obligations once due, a 
 	await event(T, "save-transaction", { dialog: "transaction-new" });
 	const pay = () => row(T, "Jordan Lee");
 	expect(card(pay().pane, "Settles").actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-transaction"]);
+	// The suggestion is the drawer's main move: a labelled, filled button, not a quiet icon.
+	expect(card(pay().pane, "Settles").actions[0]).toMatchObject({ label: "Settle it", primary: true });
 	expect(card(pay().pane, "Settles").children[0].text).toBe("Looks like it pays Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1, 2026.");
 	const settled = await event(T, "settle-suggested", { rowId: pay().id });
 	expect(settled.error).toBeUndefined();
 	expect(settled.records).toMatchObject([{ field: "Settles", to: "Jordan Lee · Rent, Dec 2026 $2,000.00" }, { field: "Attribution", to: "Harbor View flat · Harbor View lease" }]);
 	expect(card(pay().pane, "Settles").actions.map((a: any) => a.id)).toEqual(["settle-transaction"]);
 	expect(withMoney((m) => m.portions(Number(pay().id), 2))).toMatchObject([{ subject: "30", context: "50", unclassified: false }]);
-	expect(table(O, "obligations").rows.map((r: any) => text(r.cells.title))).toEqual(["Jordan Lee · Rent, Nov 2026"]);
+	expect(owed().map((r: any) => text(r.cells.title))).toEqual(["Jordan Lee · Rent, Nov 2026"]);
 	// World raises the rent from Feb 1: the incurred months stay, the future ones follow.
 	details = [leaseDetail([{ from: "", until: "2027-02-01", fields: rentFields(200_000) }, { from: "2027-02-01", until: "", fields: rentFields(210_000) }])];
 	await host!.serviceChange("subjects", { ids: ["50"] });
 	await host!.idle();
-	expect(upcoming().rows.map((r: any) => text(r.cells.amount))).toEqual(["+$2,000.00", "+$2,100.00", "+$2,100.00"]);
+	expect(upcoming()!.rows.map((r: any) => text(r.cells.amount))).toEqual(["$2,000.00", "$2,100.00", "$2,100.00"]);
 	expect(withMoney((m) => m.obligations().map((o) => o.amount))).toEqual([200_000, 200_000]);
 	// Without World, what was generated stays, as last seen.
 	host!.close();
 	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), {});
 	await host.hello(CAPS.filter((c) => c !== "services" && c !== "services.changes"));
 	await host.open(O);
-	expect(upcoming().rows).toHaveLength(3);
-	expect(walk(tree(O)).find((n) => n.type === "card" && n.id === "upcoming").description).toContain("World isn't connected");
+	expect(upcoming()!.rows).toHaveLength(3);
+	expect(walk(tree(O)).filter((n) => n.type === "text").map((n) => n.text)).toContain("Expected flows as last seen: World isn't connected.");
 	host.close();
 	// A new day with World: January's rent comes due, once; then World deletes the schedule, and the rest is void.
 	clock = Date.parse("2027-01-02T09:00:00");
@@ -991,7 +1027,7 @@ test("World's schedules: expected flows on Obligations, obligations once due, a 
 	await host.hello(CAPS);
 	await host.open(O);
 	await host.idle();
-	expect(table(O, "obligations").rows.map((r: any) => text(r.cells.title))).toEqual(["Jordan Lee · Rent, Nov 2026", "Jordan Lee · Rent, Jan 2027"]);
+	expect(owed().map((r: any) => text(r.cells.title))).toEqual(["Jordan Lee · Rent, Nov 2026", "Jordan Lee · Rent, Jan 2027"]);
 	details = [leaseDetail(null)];
 	await host.serviceChange("subjects", { ids: ["50"] });
 	await host.idle();
@@ -1010,14 +1046,14 @@ test("a schedule in another currency is named, not used; the Status filter's Upc
 	await host!.serviceChange("subjects", { all: true });
 	await host!.idle();
 	await host!.setView(O, PERSON, { filters: { status: ["upcoming"] } });
-	expect(upcoming().rows).toHaveLength(3);
-	expect(table(O, "obligations").rows).toEqual([]);
+	expect(upcoming()!.rows).toHaveLength(3);
+	expect(owed()).toEqual([]);
 	// The day changes while Money runs: the next render asks World again, and January's rent comes due.
 	clock = Date.parse("2027-01-02T09:00:00");
 	await host!.setView(O, PERSON, { filters: { status: [] } });
 	await host!.idle();
 	expect(table(O, "obligations").rows.map((r: any) => text(r.cells.title))).toContain("Jordan Lee · Rent, Jan 2027");
-	expect(upcoming().rows.map((r: any) => text(r.cells.due))).toEqual(["Feb 1, 2027", "Mar 1, 2027", "Apr 1, 2027"]);
+	expect(upcoming()!.rows.map((r: any) => text(r.cells.due))).toEqual(["Feb 1, 2027", "Mar 1, 2027", "Apr 1, 2027"]);
 });
 
 // ── The attributions service ──

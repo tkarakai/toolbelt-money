@@ -475,14 +475,16 @@ financial account first" without accounts, else what N and T do.
   today: Counterparty (focused), Amount, In or out, Ledger account, Date, Financial account,
   Subject and Context (with World, or when set), Cleared, Notes; ⌘↵ saves. Transfer (T): From,
   To, Amount (focused), Date, Notes; across charts the books' counter-accounts are set in its
-  drawer, and between currencies the dialog says it can't.
+  drawer, and between currencies the dialog's description says it can't and Save is disabled (an
+  agent's Save is refused with the same words).
 - The drawer: the `transaction` form (Ledger account only for one income or expense posting;
   Subject, Context and Classified also need one portion, and World or a link already made), or for
   a transfer the `transfer` form and **Other side**. Then **Postings** (Add posting, Split
   attribution; each posting's Edit and Remove), **Attribution** when a posting has several
   portions or there are several postings (each portion's Edit, Split off, Remove), **Settles**
   (Settle a monetary obligation; each settlement's Remove; while `suggested`, "Looks like it pays
-  Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1, 2026." and Settle it),
+  Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1, 2026." and Settle it, the
+  card's primary button),
   **Documents** (Add document; Open, Show in Finder, Edit, Remove).
 
 **Financial accounts** (`screen:accounts`): the table `accounts`, Financial account (its kind
@@ -499,20 +501,25 @@ entries; New journal entry opens the New journal entry dialog in it.
 ledger account under it), In World (once one is linked), Journal entries and Last used. Row action Delete asks first. The drawer:
 the `counterparty` form, its ten newest journal entries and its monetary obligations.
 
-**Monetary obligations** (`screen:obligations`): while there are any, the **Expected flows**
-card: the table `expected`, the expected flows still to come, soonest first: "Rent, Jan 2027:
-$2,000.00 from Jordan Lee & Priya Shah" (an estimate reads "about …" with a dashed mark), Context
-(the arrangement), Due and Amount (+ for money in); each drawer gives its amount and day, the
+**Monetary obligations** (`screen:obligations`): one table, `obligations`, so it fills the screen
+and keeps what's owed in view on a phone. Monetary obligation (counterparty · reference, with
+direction, how soon ("In 5 days", "Due today", "3 days overdue"), context and, with several charts,
+chart under it), Due (red when overdue), Amount, Outstanding and Status (Open, Partly settled,
+Settled, Overdue in red, Void; an estimate's dashed mark), grouped by urgency (Overdue, Next 7
+days, Later), soonest due first; a group's outstanding is in its header only when its rows all go
+one way (money owed to the person and money they owe are never added). After Later comes **Expected
+flows · next 90 days**: the expected flows still to come, soonest first, as rows of the same table
+with the fact `expected`, titled the same way ("Jordan Lee & Priya Shah · Rent, Jan 2027"; an
+estimate has a dashed mark), with direction, how soon, the arrangement and chart under it, Amount
+and Outstanding the predicted amount (Outstanding muted: nothing is owed yet) and Status
+"Expected". They offer no action and no editable field; each drawer gives its amount and day, the
 commitment schedule and arrangement, who pays or receives and what it is for. Read only: the
-schedule changes in World. Its description says when World isn't connected. A muted line names
-schedules in another currency. The table `obligations` comes first: Monetary obligation
-(counterparty · reference, with direction, how soon ("In 5 days", "Due today", "3 days overdue"),
-context and, with several charts, chart under it), Due (red when overdue), Amount, Outstanding and
-Status (Open, Partly settled, Settled, Overdue in red, Void; an estimate's dashed mark), grouped by
-urgency (Overdue, Next 7 days, Later, Settled, Void), each group's outstanding in its header,
-soonest due first. On a narrow screen Amount, Status and Due give way; Outstanding stays. Then the
-Expected flows card. Filters: Status (Expected flows and the statuses; without it, Expected flows,
-open, partly settled and overdue), Direction and Chart of accounts, applied to both tables; the
+schedule changes in World. Settled and Void (shown by the Status filter) come last. A muted line
+under the table says when the expected flows are as last seen (World isn't connected), another
+names schedules in another currency. On a narrow screen Amount, Status and Due give way;
+Outstanding stays. Filters: Status (Expected flows and the statuses; without it, Expected flows,
+open, partly settled and overdue), Direction and Chart of accounts, applied to obligations and
+expected flows alike; the
 summary gives what's receivable and payable and the expected flows' money in and out, per
 currency. Row actions: Settle with a journal entry (S), Void or Restore (revertible),
 Delete. New (N): Direction, Chart of accounts, Counterparty (free form), Reference, Amount, Due,
