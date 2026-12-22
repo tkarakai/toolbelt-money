@@ -69,7 +69,7 @@ export type CounterpartyDraft = { dialog: "counterparty-new"; name: string; ledg
 export type ObligationDraft = { dialog: "obligation-new"; direction: "receivable" | "payable"; chart: string; counterparty: string; reference: string; amount: number | null; due: string; context: string; notes: string; error?: string };
 export type AdjustmentDraft = { dialog: "adjustment-new"; obligation: number; amount: number | null; date: string; reason: string; error?: string };
 export type ChartDraft = { dialog: "chart"; id?: number; name: string; entity: string; entityName: string; currency: string; error?: string };
-export type LedgerDraft = { dialog: "ledger"; id?: number; chart: string; name: string; type: "income" | "expense"; parent: string; fixed: boolean; error?: string };
+export type LedgerDraft = { dialog: "ledger"; chart: string; name: string; type: "income" | "expense"; parent: string; error?: string };
 export type LedgerMoveDraft = { dialog: "ledger-delete"; id: number; to: string; error?: string };
 export type Draft =
 	| TransactionDraft
@@ -1402,22 +1402,44 @@ function chartRow(n: Names, ch: Chart, at: number, total: number): Row {
 	});
 }
 
-function ledgerRow(n: Names, l: Ledger, used: number, siblings: Ledger[]): Row {
+function ledgerRow(n: Names, l: Ledger, used: number, siblings: Ledger[], ctx: Context): Row {
 	const at = siblings.findIndex((x) => x.id === l.id);
 	const top = l.parent === null;
 	const children = top ? n.m.childrenOf(l.id).length : 0;
 	const account = n.byLedger.get(l.id);
 	const fixed = l.system !== null || !!account;
 	const type = LEDGER_TYPE_LABELS[l.type];
+	const facts = ledgerFacts({ used: used > 0, first: at <= 0, last: at === siblings.length - 1 || at < 0, fixed, grouped: !top, holds: children > 0 });
+	// What it is, where it is and what uses it, under its fields.
+	const about = account
+		? `The ${N.account} ${account.name}'s own ${N.ledger}: renaming it renames the ${N.account}.`
+		: l.system
+			? `A system ${N.ledger} every ${N.chart} has: it can be renamed only.`
+			: !top
+				? `${type.label}, like ${n.m.ledger(l.parent!)?.name ?? "the parent account"} it is under.`
+				: children
+					? `${plural(children, N.ledger, N.ledgers)} under it change type with it; it can't go under another.`
+					: "";
+	const uses = used ? `Used ${used === 1 ? "once" : `${used} times`}.` : "Not used yet.";
 	return ui.row("ledgers", {
 		id: String(l.id),
 		group: [{ id: `${l.chart}:${l.type}`, label: n.charts.size > 1 ? `${chartName(n, l.chart)} · ${type.plural}` : type.plural, icon: LEDGER_TYPES.find((t) => t.value === l.type)!.icon }],
-		facts: ledgerFacts({ used: used > 0, first: at <= 0, last: at === siblings.length - 1 || at < 0, fixed }),
+		facts,
 		cells: {
 			name: { text: l.name, icon: account ? accountKind(account.kind).icon : l.system ? "cog" : top ? (children ? "folder" : "tag") : "corner-down-right", ...(l.system && { tone: "muted" as const }) },
 			group: account ? muted(`${N.Account}: ${ACCOUNT_KIND_LABELS[account.kind].label}`) : l.system ? muted("System") : top ? (children ? muted(plural(children, N.ledger, N.ledgers)) : null) : (n.m.ledger(l.parent!)?.name ?? null),
 			count: used,
 		},
+		pane: [
+			ui.form("ledger", {
+				appearance: "inline",
+				facts,
+				values: { name: l.name, ...(!fixed && top && { type: l.type === "income" ? "income" : "expense" }), ...(!fixed && !children && { parent: idText(l.parent) }) },
+				fields: { name: { heading: true, placeholder: L.name }, ...(!fixed && top && { type: SEGMENTED }), ...(!fixed && !children && { parent: { placeholder: "None: top level", description: `A parent account holds ${N.ledgers} of its type, one level deep.` } }) },
+			}),
+			{ type: "text", text: [...(n.charts.size > 1 ? [`In ${chartName(n, l.chart)}.`] : []), about, uses].filter(Boolean).join(" "), tone: "muted" },
+			...history(ctx, l.id, l.created),
+		],
 	});
 }
 
@@ -1449,19 +1471,14 @@ function chartDialog(n: Names, d: ChartDraft) {
 	});
 }
 
-function ledgerDialog(n: Names, d: LedgerDraft) {
-	const editing = d.id !== undefined ? n.m.ledger(d.id) : undefined;
-	const facts = { ...(editing && { editing: true }), ...(d.fixed && { fixed: true }) };
+function ledgerDialog(d: LedgerDraft) {
 	return ui.dialog("ledger", {
-		values: { title: editing ? L.editLedgerTitle.replace("{name}", editing.name) : L.newLedgerTitle },
-		facts,
 		submit: { label: L.save },
 		children: [
 			...errorText(d.error),
 			ui.form("ledger-draft", {
-				facts,
-				values: { ...(!editing && { chart: d.chart }), name: d.name, ...(!d.fixed && { type: d.type, parent: d.parent }) },
-				fields: { name: { placeholder: "Groceries, Childcare, Bonus…", autofocus: true }, ...(!d.fixed && { type: SEGMENTED }), ...(!d.fixed && { parent: { placeholder: "None: top level", description: `A parent account holds ${N.ledgers} of its type, one level deep.` } }) },
+				values: { chart: d.chart, name: d.name, type: d.type, parent: d.parent },
+				fields: { name: { placeholder: "Groceries, Childcare, Bonus…", autofocus: true }, type: SEGMENTED, parent: { placeholder: "None: top level", description: `A parent account holds ${N.ledgers} of its type, one level deep.` } },
 			}),
 		],
 	});
@@ -1482,7 +1499,7 @@ function ledgerMoveDialog(n: Names, d: LedgerMoveDraft) {
 	});
 }
 
-export function settingsPage(n: Names, draft: Draft | undefined): Node {
+export function settingsPage(n: Names, draft: Draft | undefined, ctx: Context): Node {
 	const { m } = n;
 	const charts = [...n.charts.values()];
 	const ledgers = m.ledgers();
@@ -1532,14 +1549,14 @@ export function settingsPage(n: Names, draft: Draft | undefined): Node {
 							{ key: "count", title: L.used, align: "right", width: 70 },
 						],
 						actions: ui.rowActions("ledgers"),
-						rows: ledgers.map((l) => ledgerRow(n, l, uses.get(l.id) ?? 0, m.siblings(l))),
+						rows: ledgers.map((l) => ledgerRow(n, l, uses.get(l.id) ?? 0, m.siblings(l), ctx)),
 						empty: { title: `No ${N.ledgers}`, icon: "tag" },
 					},
 				],
 			},
 		],
 		...(draft?.dialog === "chart" && { dialog: chartDialog(n, draft) }),
-		...(draft?.dialog === "ledger" && { dialog: ledgerDialog(n, draft) }),
+		...(draft?.dialog === "ledger" && { dialog: ledgerDialog(draft) }),
 		...(draft?.dialog === "ledger-delete" && { dialog: ledgerMoveDialog(n, draft) }),
 	};
 }

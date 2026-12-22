@@ -942,7 +942,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			[surface(ACCOUNTS)]: (ctx, view) => (touch(ctx), accountsPage(names(), view, ctx, drafts.get(key(surface(ACCOUNTS), view.instance)))),
 			[surface(COUNTERPARTIES)]: (ctx, view) => (touch(ctx), counterpartiesPage(names(), view, ctx, drafts.get(key(surface(COUNTERPARTIES), view.instance)))),
 			[surface(OBLIGATIONS)]: (ctx, view) => (touch(ctx), obligationsPage(names(), view, ctx, drafts.get(key(surface(OBLIGATIONS), view.instance)))),
-			[surface(SETTINGS)]: (ctx, view) => (touch(ctx), settingsPage(names(), drafts.get(key(surface(SETTINGS), view.instance)))),
+			[surface(SETTINGS)]: (ctx, view) => (touch(ctx), settingsPage(names(), drafts.get(key(surface(SETTINGS), view.instance)), ctx)),
 		},
 		onClose(s, _ctx, { instance }) {
 			drafts.delete(key(s, instance));
@@ -1367,41 +1367,15 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				}
 				// ── settings: ledger accounts ──
 				case "new-ledger":
-					return open1({ dialog: "ledger", chart: String(m().charts()[0].id), name: "", type: "expense", parent: "", fixed: false });
-				case "edit-ledger": {
-					const l = ledgerOf(payload?.rowId);
-					const fixed = l.system !== null || !!m().accountOfLedger(l.id);
-					return open1({ dialog: "ledger", id: l.id, chart: String(l.chart), name: l.name, type: l.type === "income" ? "income" : "expense", parent: l.parent === null ? "" : String(l.parent), fixed });
-				}
+					return open1({ dialog: "ledger", chart: String(m().charts()[0].id), name: "", type: "expense", parent: "" });
 				case "save-ledger": {
 					const d = drafts.get(k);
 					if (d?.dialog !== "ledger") return false;
 					const parent = d.parent ? Number(d.parent) : null;
-					if (d.id === undefined)
-						return save(k, instance, null, ctx, () => {
-							const chart = chartFrom(d.chart);
-							const l = m().addLedger({ chart, name: d.name, type: parent !== null ? (m().ledger(parent)?.type ?? d.type) : d.type, parent });
-							return { id: l.id, title: l.name };
-						});
-					return inDialog(k, ctx, () => {
-						const before = m().ledger(d.id!);
-						if (!before) throw new InvalidInput(`That ${N.ledger} is no longer here.`);
-						const account = m().accountOfLedger(before.id);
-						if (account) {
-							// An account's ledger account is renamed through its account, which keeps names unique.
-							const changed = m().changeAccount(account.id, { name: d.name });
-							if (changed && changed.before !== changed.after) ctx.recorded({ row: String(d.id), field: "Name", from: before.name, to: changed.after.name });
-							return;
-						}
-						const changed = m().changeLedger(d.id!, d.fixed ? { name: d.name } : { name: d.name, ...(parent === null ? { type: d.type } : {}), parent });
-						if (!changed || changed.before === changed.after) return;
-						const group = (id: number | null) => (id === null ? "—" : (m().ledger(id)?.name ?? "—"));
-						const fields: [string, string, string][] = [
-							["Name", before.name, changed.after.name],
-							["Type", before.type, changed.after.type],
-							[L.group, group(before.parent), group(changed.after.parent)],
-						];
-						for (const [field, from, to] of fields) if (from !== to) ctx.recorded({ row: String(d.id), field, from, to });
+					return save(k, instance, null, ctx, () => {
+						const chart = chartFrom(d.chart);
+						const l = m().addLedger({ chart, name: d.name, type: parent !== null ? (m().ledger(parent)?.type ?? d.type) : d.type, parent });
+						return { id: l.id, title: l.name };
 					});
 				}
 				case "delete-ledger": {
@@ -1604,6 +1578,20 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				return done(guard(() => m().changeAccount(a.id, { arrangement: r?.id ?? null, arrangementName: r?.name ?? "" })));
 			}
 			if (field === "name" || field === "opened" || field === "notes") return done(guard(() => m().changeAccount(a.id, { [field]: text(value) })));
+			return false;
+		}
+		if (form === "ledger") {
+			const l = ledgerOf(rowId);
+			if (field === "name") {
+				// An account's ledger account is renamed through its account, which keeps names unique.
+				const account = m().accountOfLedger(l.id);
+				return done(guard(() => (account ? m().changeAccount(account.id, { name: text(value) }) : m().changeLedger(l.id, { name: text(value) }))));
+			}
+			if (field === "type") {
+				if (!isCategoryType(value)) throw new InvalidInput(`A ${N.ledger} is income or expense.`);
+				return done(guard(() => m().changeLedger(l.id, { type: value })));
+			}
+			if (field === "parent") return done(guard(() => m().changeLedger(l.id, { parent: categoryFrom(value, l.chart) })));
 			return false;
 		}
 		if (form === "counterparty") {

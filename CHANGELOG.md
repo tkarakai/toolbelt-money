@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Ledger accounts have a drawer.** Selecting a ledger account in Settings opens its drawer, where its name, type and parent account save as they change, with what it is, how often it is used and its history. It replaces the Edit dialog. System ledger accounts and financial accounts' own are only renamed there; renaming a financial account's renames the account.
 - **Balances for World.** Money offers World a new service, `accounts` (API 1.0.0): for an arrangement in World, the financial accounts linked to it (an account's Arrangement in World) with their balance and cleared balance, and where Money shows them. World's arrangement drawers show them once you allow World to use it in ToolBelt's Settings → Plugins → Services; it's separate from what was spent, so allowing one doesn't allow the other. A change to a linked account's balance shows in World within a moment.
 
 ## 0.3.0 — 2026-12-22
