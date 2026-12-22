@@ -1,6 +1,6 @@
 {
   "name": "toolbelt-money",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "Your accounts, transactions and balances, beside World and OnTrack. A Toolbelt plugin.",
   "type": "module",
