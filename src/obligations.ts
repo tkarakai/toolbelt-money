@@ -16,7 +16,8 @@ export const OBLIGATIONS_SCREEN = "obligations";
 /**
  * One occurrence as `status` answers it. `amount` and `outstanding` are in minor units of the
  * currency its chart of accounts keeps (`currency`, `decimals`), null for a variable amount without an estimate; `due` the
- * day it's due; `settledOn` the day of the last settlement once nothing is outstanding.
+ * day it's due; `late` (1.1) the first day it is late when its schedule gives grace days, else null
+ * (late the day after it's due); `settledOn` the day of the last settlement once nothing is outstanding.
  */
 export type StatusItem = {
 	key: string;
@@ -26,6 +27,7 @@ export type StatusItem = {
 	currency: string;
 	decimals: number;
 	due: string;
+	late: string | null;
 	settledOn?: string;
 	estimate: boolean;
 	screen: string;
@@ -88,6 +90,7 @@ function obligationItem(m: Money, key: string, o: Obligation): StatusItem {
 		currency: c.code,
 		decimals: c.decimals,
 		due: o.due,
+		late: o.late ?? null,
 		...(status.state === "succeeded" && lastDay && { settledOn: lastDay }),
 		estimate: o.estimate === true,
 		screen: OBLIGATIONS_SCREEN,
@@ -106,6 +109,7 @@ function expectedItem(m: Money, key: string, e: Expected): StatusItem {
 		currency: c.code,
 		decimals: c.decimals,
 		due: e.date,
+		late: e.late ?? null,
 		estimate: e.estimate,
 		screen: OBLIGATIONS_SCREEN,
 		select: String(e.id),
@@ -127,10 +131,10 @@ export function status(m: Money, keys: string[]): { items: StatusItem[] } {
 
 /**
  * A fingerprint of what `status` answers for every key Money keeps: two differ for a key exactly
- * when its status, amounts, due day or currency did. Money compares them after its writes.
+ * when its status, amounts, due day, late day or currency did. Money compares them after its writes.
  */
 export function statusFingerprints(m: Money): Map<string, string> {
 	const all = kept(m);
 	const { items } = status(m, [...all.keys()]);
-	return new Map(items.map((i) => [i.key, JSON.stringify([i.status.state, i.status.reason, i.amount, i.outstanding, i.due, i.settledOn, i.currency, i.decimals, i.estimate, i.select])]));
+	return new Map(items.map((i) => [i.key, JSON.stringify([i.status.state, i.status.reason, i.amount, i.outstanding, i.due, i.late, i.settledOn, i.currency, i.decimals, i.estimate, i.select])]));
 }

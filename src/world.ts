@@ -68,7 +68,7 @@ export function world(options: {
 	/** World answered its arrangements in detail (every answer, changed or not); returns whether Money changed anything. */
 	arranged?: (arrangements: ArrangementDetail[]) => boolean;
 }) {
-	let catalog: { subjects: Subject[]; about: Map<string, string[]>; at: number; provider: string } | undefined;
+	let catalog: { subjects: Subject[]; about: Map<string, string[]>; details: ArrangementDetail[]; at: number; provider: string } | undefined;
 	let asking: Promise<void> | undefined;
 
 	async function ask(c: Context) {
@@ -90,14 +90,16 @@ export function world(options: {
 				}
 			}
 			const before = catalog && JSON.stringify([catalog.subjects, [...catalog.about]]);
-			catalog = { subjects: list, about, at: options.now(), provider: state.state === "available" ? state.provider.name : "World" };
+			// A drawer reads the terms too (what a payment repays, at which rate): a changed term redraws it.
+			const termsBefore = catalog && JSON.stringify(catalog.details);
+			catalog = { subjects: list, about, details: details ?? [], at: options.now(), provider: state.state === "available" ? state.provider.name : "World" };
 			// The names of what Money links to, kept for when World isn't there.
 			const linked = options.seen();
 			options.remember(list.filter((s) => linked.has(s.id)));
 			const differs = before !== JSON.stringify([list, [...about]]);
 			if (differs) options.changed?.(list);
 			const synced = details ? (options.arranged?.(details) ?? false) : false;
-			if (differs || synced) options.invalidate();
+			if (differs || synced || termsBefore !== JSON.stringify(catalog.details)) options.invalidate();
 		} catch (e) {
 			// Kept as it was: links read by the names last seen.
 			if (!(e instanceof ServiceCallError)) console.error(`money: listing World's subjects failed: ${String((e as Error)?.message ?? e)}`);
@@ -138,6 +140,8 @@ export function world(options: {
 		},
 		/** Whether there's a catalog now. */
 		connected: () => !!catalog,
+		/** World's arrangements in detail as last answered (subjects 1.4), with their terms: none without World. */
+		arrangements: (): ArrangementDetail[] => catalog?.details ?? [],
 		subject: (id: string | null) => (id === null ? undefined : catalog?.subjects.find((s) => s.id === id)),
 		/** World's thing that is the person (Me). */
 		self: () => catalog?.subjects.find((s) => s.type === "thing" && s.self),

@@ -8,12 +8,14 @@ import { typed, type Context, type Dialog, type Node, type Row, type TypedValue,
 import { existsSync } from "node:fs";
 import { accountFacts, ACCOUNTS, ARCHIVED, chartFacts, COUNTERPARTIES, DATE_RANGES, expectedFacts, ledgerFacts, OBLIGATIONS, obligationFacts, TRANSACTIONS, transactionFacts, ui, UNCLASSIFIED, UPCOMING } from "./declared";
 import { ACCOUNT_KIND_LABELS, DIRECTION_LABELS, L, LEDGER_TYPE_LABELS, N, STATUS_LABELS } from "./labels";
+import { repaymentOn } from "./loans";
 import {
 	accountKind,
 	addDays,
 	currency,
 	daysBetween,
 	fileName,
+	graceUntil,
 	HORIZON_DAYS,
 	isCategoryType,
 	kindLabel,
@@ -22,6 +24,8 @@ import {
 	moneyText,
 	monthText,
 	keptDay,
+	NEW_LEDGER,
+	lateFrom,
 	type Account,
 	type AccountKind,
 	type Chart,
@@ -36,6 +40,8 @@ import {
 	type Portion,
 	type Posting,
 	type Preferences,
+	type ScheduleTerms,
+	type SplitPlan,
 } from "./model";
 import type { World } from "./world";
 
@@ -271,11 +277,30 @@ export function seenFrom(n: Names, e: Entry, accounts: number[] = []): Seen {
 	return { entry: e, posting, account: n.byLedger.get(posting.ledger)! };
 }
 
+/**
+ * What Settle and split would do to an entry whose suggested settlement repays a loan
+ * (`Money.planSplit`), by World's terms as last answered (loans.ts `repaymentOn`): the schedule's
+ * loan and escrow on the occurrence's day, the rate on the day it was due. Undefined when it isn't
+ * offered: without World, a loan the schedule repays, a rate, or a loan account linked to the arrangement.
+ */
+export function splitOf(n: Names, e: Entry, hit: { obligation: Obligation; posting: Posting }): SplitPlan | undefined {
+	const x = hit.obligation.occurrence !== null ? n.m.expectedOf(hit.obligation.id) : undefined;
+	if (!x) return undefined;
+	const terms = repaymentOn(n.w.arrangements(), x.arrangement, x.term, x.date, hit.obligation.due);
+	if (!terms || terms.rate === null) return undefined;
+	return n.m.planSplit(e, hit.posting.key, hit.obligation, { arrangement: x.arrangement, rate: terms.rate, escrow: terms.escrow });
+}
+/** A ledger account as a loan payment's part names where it goes: a financial account by its name, any other by its label. */
+/** Where a part of a split goes: a financial account by name, else a ledger account's label; the interest ledger account a plan still has to add by its label and "(new)". */
+export const splitTarget = (n: Names, ledger: number, plan?: Pick<SplitPlan, "create">) =>
+	ledger === NEW_LEDGER && plan?.create ? `${plan.create.label} (${L.addedMark})` : (n.byLedger.get(ledger)?.name ?? n.m.ledgerLabel(ledger));
+
 /** Facts of an entry as seen. */
 export function factsOf(n: Names, s: Seen) {
 	const shape = n.m.shape(s.entry, n.byLedger);
 	const cats = categoryPostings(n, s.entry);
 	const one = shape === "simple" ? cats[0] : undefined;
+	const hit = shape !== "transfer" && n.open.length > 0 ? n.m.suggestSettlement(s.entry, n.open) : undefined;
 	return transactionFacts({
 		cleared: s.posting.cleared,
 		transfer: shape === "transfer",
@@ -285,7 +310,8 @@ export function factsOf(n: Names, s: Seen) {
 		// Subject, Context and Classified show with World, or when they name something in it.
 		world: n.w.connected() || (!!one && portionsOf(n, s.entry, one).some((p) => p.subject !== null || p.context !== null)),
 		category: cats.length > 0,
-		suggested: shape !== "transfer" && n.open.length > 0 && !!n.m.suggestSettlement(s.entry, n.open),
+		suggested: !!hit,
+		splittable: !!hit && !!splitOf(n, s.entry, hit),
 	});
 }
 
@@ -413,14 +439,21 @@ function settlesCard(n: Names, s: Seen, ctx: Context, facts: ReturnType<typeof f
 	const list = n.m.settlementsOfEntry(s.entry.id);
 	const hit = facts.suggested ? n.m.suggestSettlement(s.entry, n.open) : undefined;
 	const o = hit?.obligation;
+	const plan = hit && facts.splittable ? splitOf(n, s.entry, hit) : undefined;
+	const code = n.cur(s.account.chart);
 	return {
 		type: "card",
 		title: L.settles,
-		// The suggestion's Settle it is the section's main action, filled and named; the plain Settle
-		// beside it stays an icon. Alone, Settle is named too, or its check mark reads as a status.
-		actions: hit ? [ui.action("settle-suggested", undefined, { primary: true, showLabel: true }), ui.action("settle-transaction")] : [ui.action("settle-transaction", undefined, { showLabel: true })],
+		// The suggestion's Settle it is the section's main action, filled and named; a loan payment's
+		// Settle and split is named beside it; the plain Settle stays an icon. Alone, Settle is named
+		// too, or its check mark reads as a status.
+		actions: hit ? [ui.action("settle-suggested", undefined, { primary: true, showLabel: true }), ...(plan ? [ui.action("settle-and-split", undefined, { showLabel: true })] : []), ui.action("settle-transaction")] : [ui.action("settle-transaction", undefined, { showLabel: true })],
 		children: o
-			? [{ type: "text", text: typed.text([`${L.suggested} ${n.m.obligationTitle(o)}${o.context !== null ? ` (${n.w.name(o.context, o.contextName)})` : ""}: `, amount(n.m.outstanding(o), n.cur(o.chart)), ` ${L.due.toLowerCase()} `, nearDay(o.due, n.today), "."]) }]
+			? [
+					{ type: "text", text: typed.text([`${L.suggested} ${n.m.obligationTitle(o)}${o.context !== null ? ` (${n.w.name(o.context, o.contextName)})` : ""}: `, amount(n.m.outstanding(o), n.cur(o.chart)), ` ${L.due.toLowerCase()} `, nearDay(o.due, n.today), "."]) },
+					// What Settle and split would book, in figures, before the person (or an agent) chooses it.
+					...(plan ? [{ type: "text" as const, text: typed.text([`${L.splitLead} `, ...plan.parts.flatMap((x, i) => [i ? ", " : "", `${L.splitParts[x.kind]} `, amount(x.amount, code), ` to ${splitTarget(n, x.ledger, plan)}`]), "."]) }] : []),
+				]
 			: !list.length
 				? [{ type: "text", text: `Paid an invoice or a bill with it? Settle the ${N.obligation} here.`, tone: "muted" }]
 				: [
@@ -1014,6 +1047,8 @@ export function urgencyOf(status: ObligationStatus, due: string, today: string):
 	if (status === "overdue") return "overdue";
 	return daysBetween(today, due) <= SOON_DAYS ? "soon" : "later";
 }
+/** The day an obligation's "N days overdue" counts from: its last day on time (its due day, or the last of its days of grace). */
+const onTimeUntil = (o: { late?: string; due: string }) => addDays(lateFrom(o), -1);
 /** How a due day reads beside it: "in 5 days", "today", "3 days overdue". */
 export function dueWords(due: string, today: string): string {
 	const d = daysBetween(today, due);
@@ -1030,10 +1065,13 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 	const outstanding = m.outstanding(o);
 	const settlements = m.settlementsOf(o.id);
 	const adjustments = m.adjustmentsOf(o.id);
-	const facts = obligationFacts(o, settlements.length > 0, status === "paid");
 	const counterparty = n.counterparties.get(m.counterpartyOf(o));
 	const direction = m.direction(o);
 	const owed = status === "open" || status === "partly" || status === "overdue";
+	// Due, and not late yet: its schedule gives days before a payment is late.
+	const grace = owed ? graceUntil(o, n.today) : undefined;
+	const facts = obligationFacts(o, settlements.length > 0, status === "paid", grace !== undefined);
+	const fromWorld = scheduleCard(n, o.occurrence !== null ? m.expectedOf(o.id) : undefined, o, o.due);
 	const settledSum = settlements.reduce((t, s) => t + s.amount, 0);
 	return ui.row("obligations", {
 		id: String(o.id),
@@ -1043,10 +1081,11 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 			title: {
 				text: periodTitle(m.obligationTitle(o), occurrenceDate(o), n.today),
 				// Which way and how soon first: on a phone the Due column gives way, and this line stays.
-				sub: [DIRECTION_LABELS[direction], ...(owed ? [dueWords(o.due, n.today)] : []), ...(o.context !== null ? [n.w.name(o.context, o.contextName)] : []), ...(n.charts.size > 1 ? [chartName(n, o.chart)] : [])].join(" · "),
+				// Within its days of grace the two days come first: a phone shows about thirty characters of this line.
+				sub: dotted([...(grace ? [graceWords(o.due, grace, n.today)] : []), DIRECTION_LABELS[direction], ...(owed && !grace ? [dueWords(status === "overdue" ? onTimeUntil(o) : o.due, n.today)] : []), ...(owed && o.autopay ? [L.autopay] : []), ...(o.context !== null ? [n.w.name(o.context, o.contextName)] : []), ...(n.charts.size > 1 ? [chartName(n, o.chart)] : [])]),
 				icon: direction === "receivable" ? "arrow-down-left" : "arrow-up-right",
 				...(o.void && { tone: "muted" as const }),
-				...(o.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }),
+				...titleMarks(o.estimate, owed && o.autopay),
 			},
 			due: { text: nearDay(o.due, n.today), ...(status === "overdue" && { tone: "danger" as const }) },
 			amount: amount(o.amount, code),
@@ -1063,12 +1102,14 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 			{
 				type: "stats",
 				items: [
-					{ label: L.outstanding, value: amount(outstanding, code), ...(owed && { hint: dueWords(o.due, n.today) }), ...(status === "overdue" && { tone: "danger" as const }) },
+					{ label: L.outstanding, value: amount(outstanding, code), ...(owed && { hint: grace ? `${sentence(L.lateAfter)} ${m.day(grace)}` : dueWords(status === "overdue" ? onTimeUntil(o) : o.due, n.today) }), ...(status === "overdue" && { tone: "danger" as const }) },
 					{ label: N.Settlements, value: amount(settledSum, code), ...(settlements.length && { hint: plural(settlements.length, "payment") }) },
 					// Three figures don't fit a narrow drawer: adjustments only when there are any.
 					...(adjustments.length ? [{ label: N.Adjustments, value: signed(adjustments.reduce((t, a) => t + a.amount, 0), code) }] : []),
 				],
 			},
+			// What its schedule says about paying it, before what was paid: paid automatically, late after which day.
+			...(fromWorld ? [fromWorld] : []),
 			{
 				type: "card",
 				title: N.Settlements,
@@ -1187,9 +1228,9 @@ function expectedRow(n: Names, e: Expected): Row {
 		cells: {
 			title: {
 				text: periodTitle(expectedTitle(n, e), e.date, n.today),
-				sub: [DIRECTION_LABELS[e.direction], dueWords(e.date, n.today), arrangement, ...(n.charts.size > 1 ? [chartName(n, e.chart)] : [])].join(" · "),
+				sub: [DIRECTION_LABELS[e.direction], dueWords(e.date, n.today), ...(e.autopay ? [L.autopay] : []), arrangement, ...(n.charts.size > 1 ? [chartName(n, e.chart)] : [])].join(" · "),
 				icon: e.direction === "receivable" ? "arrow-down-left" : "arrow-up-right",
-				...(e.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }),
+				...titleMarks(e.estimate, e.autopay),
 			},
 			due: nearDay(e.date, n.today),
 			amount: value ?? muted("—"),
@@ -1205,24 +1246,40 @@ function expectedRow(n: Names, e: Expected): Row {
 					{ label: L.due, value: nearDay(e.date, n.today), hint: dueWords(e.date, n.today) },
 				],
 			},
-			{
-				type: "card",
-				title: L.fromWorld,
-				description: `It becomes a ${N.obligation} on ${n.m.day(e.date)}. Change the schedule in World.`,
-				children: [
-					{
-						type: "list",
-						id: "schedule",
-						items: [
-							{ id: "term", title: L.arrangementTerm(arrangement, e.termName), subtitle: L.schedule, icon: "repeat" },
-							...e.parties.map((p) => ({ id: `party-${p.id}`, title: n.w.name(p.id, p.name), subtitle: e.direction === "receivable" ? "Pays" : "Receives", icon: "user" })),
-							...(e.subject ? [{ id: "subject", title: n.w.name(e.subject, e.subjectName), subtitle: N.Subject, icon: "box" }] : []),
-						],
-					},
-				],
-			},
+			scheduleCard(n, e, e, e.date, `It becomes a ${N.obligation} on ${n.m.day(e.date)}. Change the schedule in World.`)!,
 		],
 	});
+}
+
+/** Parts of a line under a title, joined with " · ": plain text unless a part is a typed value. */
+const dotted = (parts: (string | TypedValue)[]): string | TypedValue => (parts.every((x) => typeof x === "string") ? parts.join(" · ") : typed.text(parts.flatMap((x, i) => (i ? [" · ", x] : [x]))));
+/** "Late after Dec 16 · due Dec 1": due, and not late until its grace days run out. The late day comes first: a phone cuts the line after it. */
+const graceWords = (due: string, until: string, today: string): TypedValue => typed.text([`${sentence(L.lateAfter)} `, nearDay(until, today), ` · ${L.due.toLowerCase()} `, nearDay(due, today)]);
+/** The marks beside an obligation's or an expected flow's title: an estimate's dashed circle, and a bolt for one paid automatically (a narrow row cuts the words under it short). */
+const titleMarks = (estimate: boolean | undefined, autopay: boolean | undefined) => {
+	const marks = [...(estimate ? [{ icon: "circle-dashed", tooltip: L.estimateHint }] : []), ...(autopay ? [{ icon: "zap", tooltip: L.autopay }] : [])];
+	return marks.length ? { marks } : {};
+};
+const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
+
+/**
+ * What World's schedule says about an expected flow, or the obligation it became: the term and its
+ * arrangement, who pays or receives and what it is for (an expected flow's drawer), that it is paid
+ * automatically, and the last day before it is late with the contract's late fee. For an obligation
+ * (no `description`), undefined unless its schedule says how it is paid or when it is late.
+ */
+function scheduleCard(n: Names, e: Expected | undefined, terms: ScheduleTerms, due: string, description?: string): Node | undefined {
+	const incurred = !description;
+	const lateAfter = terms.late !== undefined ? addDays(terms.late, -1) : undefined;
+	if (incurred && !terms.autopay && lateAfter === undefined) return undefined;
+	const items = [
+		...(e ? [{ id: "term", title: L.arrangementTerm(n.w.name(e.arrangement, e.arrangementName), e.termName), subtitle: L.schedule, icon: "repeat" }] : []),
+		...(e && !incurred ? e.parties.map((p) => ({ id: `party-${p.id}`, title: n.w.name(p.id, p.name), subtitle: e.direction === "receivable" ? "Pays" : "Receives", icon: "user" })) : []),
+		...(e?.subject && !incurred ? [{ id: "subject", title: n.w.name(e.subject, e.subjectName), subtitle: N.Subject, icon: "box" }] : []),
+		...(terms.autopay ? [{ id: "autopay", title: L.autopay, subtitle: L.autopayHint, icon: "zap" }] : []),
+		...(lateAfter !== undefined ? [{ id: "late", title: `${sentence(L.lateAfter)} ${n.m.day(lateAfter)}`, subtitle: terms.lateFee ? `${L.lateFee}: ${terms.lateFee}` : `${L.due} ${n.m.day(due)}`, icon: "alarm-clock" }] : []),
+	];
+	return { type: "card", title: L.fromWorld, ...(description && { description }), children: [{ type: "list", id: "schedule", items }] };
 }
 
 export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft | undefined): Node {

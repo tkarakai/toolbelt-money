@@ -96,3 +96,18 @@ export const SAMPLE_RECEIPTS: { transaction: string; title: string; file: string
 	{ transaction: "garage", title: "Garage invoice", file: "Northside Garage invoice.txt", text: "Northside Garage (fictional)\nOil change 89.00\nTyre change 156.00\nTotal 245.00\n" },
 	{ transaction: "market", title: "Grocery receipt", file: "Greenleaf receipt.pdf" },
 ];
+
+/**
+ * World's sample mortgage in Money's books, made when World first answers with it (its payment
+ * schedule repays its loan): a loan account linked to the arrangement, opened with what was owed
+ * then, and each payment that has come due since, paid from `from` and booked to `category`. The
+ * latest payment is left to settle, so Settle and split can be tried on it.
+ */
+export const SAMPLE_MORTGAGE = {
+	arrangement: "Maple Street mortgage",
+	account: "Maple Street mortgage",
+	from: "Everyday checking",
+	category: "Home: Rent or mortgage",
+	owed: 256_412.6,
+	notes: "Linked to its arrangement in World: a payment's principal is a transfer here.",
+};

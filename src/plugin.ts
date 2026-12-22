@@ -12,10 +12,11 @@ import { about, aboutParams, ATTRIBUTIONS, changedIds, fingerprints, IDS_LIMIT }
 import { OBLIGATIONS_SERVICE, SIGNAL_LIMIT, status as obligationStatus, statusFingerprints, statusParams } from "./obligations";
 import { ACCOUNTS, bindLists, COUNTERPARTIES, OBLIGATIONS, SETTINGS, surface, TRANSACTIONS, ui } from "./declared";
 import { L, N } from "./labels";
-import { addDays, BETWEEN_CURRENCIES, currencies, currency, currencyNamed, HORIZON_DAYS, isAccountKind, isCategoryType, MAX_AMOUNT, Money, type Doc, type Obligation, type Party, type Portion } from "./model";
+import { repaymentOn } from "./loans";
+import { addDays, BETWEEN_CURRENCIES, currencies, currency, currencyNamed, HORIZON_DAYS, isAccountKind, isCategoryType, MAX_AMOUNT, Money, NEW_LEDGER, type Doc, type Entry, type Obligation, type Party, type Portion, type Posting, type SplitPlan } from "./model";
 import { describe } from "./preview";
 import { scheduleOccurrences, type ArrangementDetail } from "./schedules";
-import { SAMPLE_ACCOUNTS, SAMPLE_ATTRIBUTIONS, SAMPLE_CHARTS, SAMPLE_CURRENCY, SAMPLE_COUNTERPARTIES, SAMPLE_OBLIGATIONS, SAMPLE_RECEIPTS, SAMPLE_SPLITS, SAMPLE_TRANSACTIONS, SAMPLE_TRANSFERS } from "./sample";
+import { SAMPLE_ACCOUNTS, SAMPLE_ATTRIBUTIONS, SAMPLE_CHARTS, SAMPLE_CURRENCY, SAMPLE_COUNTERPARTIES, SAMPLE_MORTGAGE, SAMPLE_OBLIGATIONS, SAMPLE_RECEIPTS, SAMPLE_SPLITS, SAMPLE_TRANSACTIONS, SAMPLE_TRANSFERS } from "./sample";
 import { Invalid, Store } from "./store";
 import {
 	accountDraft,
@@ -29,6 +30,8 @@ import {
 	obligationsPage,
 	seenFrom,
 	settingsPage,
+	splitOf,
+	splitTarget,
 	transactionDraft,
 	transactionsPage,
 	transactionTitle,
@@ -48,10 +51,19 @@ export type Options = { now?: () => number; file?: string; open?: Opener };
 
 /** What a flag's record puts back: an account's archive, a posting's cleared flag, an obligation's void. */
 type FlagRevert = { archived?: boolean; cleared?: boolean; key?: number; void?: boolean };
-/** How a settlement's record is put back: the settlement it made goes, or the one it removed comes back. */
-type SettlementRevert = { unsettle?: number; settle?: { obligation: number; entry: number; posting: number; amount: number }; attribution?: { posting: number; from: Portion[]; to: Portion[] } };
+/**
+ * How a settlement's record is put back: the settlement it made goes, or the one it removed comes
+ * back; the attribution it set goes back; the postings Settle and split divided the entry into go
+ * back to what they were (`split`).
+ */
+type SettlementRevert = { unsettle?: number; settle?: { obligation: number; entry: number; posting: number; amount: number }; attribution?: { posting: number; from: Portion[]; to: Portion[] }; split?: { posting: number; was: SplitSide; now: SplitSide } };
+/**
+ * An entry's postings other than the cash posting it is seen from, with the attribution of its
+ * income and expense ones: what Settle and split changes, and what its revert puts back.
+ */
+type SplitSide = { postings: Posting[]; portions: Record<string, Portion[]> };
 /** The actions whose records are settlements made or removed (`SettlementRevert`). */
-const SETTLEMENT_ACTIONS = new Set(["save-settle-entry", "settle-suggested", "save-settle-obligation", "remove-settlement"]);
+const SETTLEMENT_ACTIONS = new Set(["save-settle-entry", "settle-suggested", "settle-and-split", "save-settle-obligation", "remove-settlement"]);
 
 /** Whether two attributions say the same, whatever order their keys were written in. */
 const samePortions = (a: Portion[], b: Portion[]) => {
@@ -127,7 +139,8 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		// The names of what the new obligations link to, for when World isn't there.
 		const kept = all.filter((o) => r.incurred.some((ob) => ob.occurrence === o.key));
 		mm.store.remember([...kept.flatMap((o) => [...o.parties.map((p) => ({ ...p, type: "thing" })), { id: o.arrangement, name: o.arrangementName, type: "arrangement" }])], now());
-		return leftChanged || r.added + r.changed + r.voided + r.incurred.length > 0;
+		const sampled = sampleMortgage(details);
+		return sampled || leftChanged || r.added + r.changed + r.voided + r.incurred.length > 0;
 	}
 
 	/** Before a render: a stale catalog is asked for again, and so is World on a new day (schedules come due). */
@@ -162,6 +175,92 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		if (e?.subject) return { id: e.subject, name: w.name(e.subject, e.subjectName) };
 		const s = o.context !== null ? w.suggest(o.context) : undefined;
 		return s ? { id: s.id, name: s.name } : null;
+	}
+
+	/** An entry's postings but its cash posting `key`, with their attribution: the side Settle and split divides. */
+	function splitSide(e: Entry, key: number): SplitSide {
+		const postings = e.postings.filter((p) => p.key !== key);
+		return { postings, portions: Object.fromEntries(postings.filter((p) => isCategoryType(m().ledger(p.ledger)?.type)).map((p) => [String(p.key), m().portions(e.id, p.key)])) };
+	}
+	/** Whether an entry's other postings and their attribution are what a record left: the same ledger accounts and amounts, attributed the same. */
+	function sameSide(a: SplitSide, b: SplitSide): boolean {
+		const flat = (x: SplitSide) => JSON.stringify([...(x.postings ?? [])].sort((p, q) => p.key - q.key).map((p) => [p.key, p.ledger, p.amount]));
+		const keys = (x: SplitSide) => Object.keys(x.portions ?? {}).sort();
+		return flat(a) === flat(b) && keys(a).join() === keys(b).join() && keys(a).every((k) => samePortions(a.portions[k], b.portions[k]));
+	}
+	/** A side's postings as a record reads: "Fees & interest $1,203.11, Maple Street mortgage $496.89". */
+	const sideWords = (x: SplitSide, chart: number) => x.postings.map((p) => `${splitTarget(names(), p.ledger)} ${m().moneyIn(chart, Math.abs(p.amount))}`).join(", ").slice(0, 200) || "—";
+
+	/** A split plan with the interest ledger account it was to add (`NEW_LEDGER`) as `id`. */
+	const withLedger = (plan: SplitPlan, id: number): SplitPlan => ({
+		...plan,
+		create: undefined,
+		parts: plan.parts.map((x) => (x.ledger === NEW_LEDGER ? { ...x, ledger: id } : x)),
+		postings: plan.postings.map((p) => (p.ledger === NEW_LEDGER ? { ...p, ledger: id } : p)),
+	});
+
+	/**
+	 * Settle and split, as one change of the books: the suggested settlement is made, the entry's
+	 * postings become the plan's, and its income and expense postings nobody attributed yet are
+	 * attributed to the obligation's arrangement and subject. Answers the settlement and the entry's
+	 * other side before and after, for the records.
+	 */
+	function settleAndSplit(e: Entry, hit: { obligation: Obligation; posting: Posting }, planned: SplitPlan) {
+		const o = hit.obligation;
+		const amount = Math.min(m().outstanding(o), m().capacity(e.id, hit.posting.key));
+		const was = splitSide(e, planned.posting);
+		return m().store.transaction(() => {
+			// The loan's interest ledger account, added first when the chart doesn't have it yet.
+			const added = planned.create ? m().addLedger({ chart: o.chart, name: planned.create.name, type: "expense", parent: planned.create.parent }) : undefined;
+			const plan = added ? withLedger(planned, added.id) : planned;
+			const settlement = m().settle({ obligation: o.id, entry: e.id, posting: hit.posting.key, amount });
+			const attribute = m().splitToAttribute(e, plan, o);
+			m().changeEntry(e.id, { postings: plan.postings, next: plan.next });
+			const subject = subjectOf(o);
+			for (const p of attribute) m().replaceAttribution(e.id, p.key, [{ amount: p.amount, subject: subject?.id ?? null, subjectName: subject?.name ?? "", context: o.context, contextName: o.contextName, unclassified: false }]);
+			return { settlement, was, now: splitSide(m().entry(e.id)!, plan.posting) };
+		});
+	}
+
+	/**
+	 * In a sandbox, once: World's sample mortgage (the arrangement named as `SAMPLE_MORTGAGE` says,
+	 * whose payment schedule repays its loan) gets its loan account here, linked to it, and its
+	 * payments from the sample's checking account: the latest one left for the person to settle (and
+	 * split), the one before settled and split already, earlier ones dropped. Nothing without that
+	 * arrangement, Money's own sample or a payment that has come due.
+	 */
+	function sampleMortgage(details: ArrangementDetail[]): boolean {
+		const mm = m();
+		if (!context?.sandbox || mm.store.meta("sample-mortgage")) return false;
+		const d = details.find((x) => x.name === SAMPLE_MORTGAGE.arrangement);
+		const paying = mm.accounts().find((a) => a.name === SAMPLE_MORTGAGE.from && !a.archived);
+		if (!d || !paying || mm.accounts().some((a) => a.arrangement === d.id)) return false;
+		const termsOf = (o: Obligation) => {
+			const x = mm.expectedOf(o.id);
+			return x ? repaymentOn(details, d.id, x.term, x.date, o.due) : undefined;
+		};
+		const due = mm
+			.obligations()
+			.filter((o) => o.chart === paying.chart && o.context === d.id && o.occurrence !== null && !o.void && mm.direction(o) === "payable" && mm.outstanding(o) > 0 && termsOf(o))
+			.sort((a, b) => (a.due < b.due ? 1 : -1));
+		if (!due.length) return false;
+		const [latest, before, ...earlier] = due;
+		mm.store.transaction(() => {
+			mm.addAccount({ name: SAMPLE_MORTGAGE.account, kind: "loan", chart: paying.chart, opening: -Math.round(SAMPLE_MORTGAGE.owed * 100), opened: paying.opened, arrangement: d.id, arrangementName: d.name, notes: SAMPLE_MORTGAGE.notes });
+			const category = mm.categoryNamed(SAMPLE_MORTGAGE.category, paying.chart)?.id ?? null;
+			for (const o of earlier) mm.deleteObligation(o.id);
+			for (const o of [before, latest]) {
+				if (!o || o.due < paying.opened) continue;
+				const e = mm.addTransaction({ account: paying.id, counterparty: mm.counterpartyOf(o), category, amount: -mm.outstanding(o), date: o.due, cleared: o !== latest });
+				if (o === latest) continue;
+				const terms = termsOf(o);
+				const plan = terms && terms.rate !== null ? mm.planSplit(e, 1, o, { arrangement: d.id, rate: terms.rate, escrow: terms.escrow }) : undefined;
+				if (plan) settleAndSplit(e, { obligation: o, posting: e.postings[0] }, plan);
+				else mm.settle({ obligation: o.id, entry: e.id, posting: 1, amount: mm.outstanding(o) });
+			}
+			mm.store.setMeta("sample-mortgage", "1");
+		});
+		return true;
 	}
 
 	/** After a settlement: an entry nobody has attributed yet is attributed to the obligation's arrangement and subject. Reverting puts it back. */
@@ -1026,6 +1125,22 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					ctx.invalidate();
 					return;
 				}
+				case "settle-and-split": {
+					// Settle it, and the loan payment divided into interest, principal and escrow: one change.
+					const seen = seenOf(payload?.rowId, view);
+					const hit = m().suggestSettlement(seen.entry);
+					if (!hit) throw new InvalidInput(`Nothing open looks like what it pays: choose the ${N.obligation} with Settle.`);
+					const plan = splitOf(names(), seen.entry, hit);
+					if (!plan) throw new InvalidInput(L.noSplit);
+					const o = hit.obligation;
+					const e = seen.entry;
+					const done = guard(() => settleAndSplit(e, hit, plan));
+					recordSettled(e.id, L_SETTLES, done.settlement, ctx);
+					ctx.recorded({ row: String(e.id), field: N.Postings, from: sideWords(done.was, o.chart), to: sideWords(done.now, o.chart), revert: { split: { posting: plan.posting, was: done.was, now: done.now } } satisfies SettlementRevert });
+					ctx.toast(`Settled ${m().moneyIn(o.chart, done.settlement.amount)} of ${m().obligationTitle(o)} and split the payment`, "success");
+					ctx.invalidate();
+					return;
+				}
 				case "settle-obligation":
 					return open1({ dialog: "settle-obligation", obligation: obligationOf(payload?.rowId).id, posting: "", amount: null });
 				case "save-settle-obligation": {
@@ -1344,6 +1459,25 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				if (!samePortions(m().portions(e.id, posting), from)) throw new InvalidInput(`Its ${N.Attribution.toLowerCase()} changed since: change it in its drawer.`);
 				guard(() => m().replaceAttribution(e.id, posting, to));
 				recordAttribution(ctx, e.id, posting, from, to);
+				ctx.invalidate();
+				return;
+			}
+			if (SETTLEMENT_ACTIONS.has(record.name) && back?.split) {
+				// The postings Settle and split made go back to what they were (or come back), with their
+				// attribution, unless someone changed them since.
+				const { posting, was, now } = back.split;
+				const e = entryOf(record.row);
+				const cash = e.postings.find((p) => p.key === posting);
+				if (!cash || !Array.isArray(was?.postings) || !Array.isArray(now?.postings) || !sameSide(splitSide(e, posting), now)) throw new InvalidInput(`Its ${N.postings} or their ${N.Attribution.toLowerCase()} changed since: change them in its drawer.`);
+				guard(() =>
+					m().store.transaction(() => {
+						m().changeEntry(e.id, { postings: [cash, ...was.postings] });
+						for (const [key, portions] of Object.entries(was.portions ?? {})) m().replaceAttribution(e.id, Number(key), portions);
+					}),
+				);
+				const chart = m().ledger(cash.ledger)?.chart ?? 0;
+				const after = splitSide(m().entry(e.id)!, posting);
+				ctx.recorded({ row: String(e.id), field: N.Postings, from: sideWords(now, chart), to: sideWords(after, chart), revert: { split: { posting, was: now, now: after } } satisfies SettlementRevert });
 				ctx.invalidate();
 				return;
 			}

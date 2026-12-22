@@ -22,7 +22,8 @@ in one currency.
 | `src/world.ts` | World's `subjects` service as Money uses it: the catalog, names last seen, suggestions, arrangements in detail. |
 | `src/attributions.ts` | The `attributions` service Money provides: its params, answers and the fingerprints its change signals compare. |
 | `src/obligations.ts` | The `obligations` service Money provides: whether each schedule occurrence is paid, as a record facet status, and the fingerprints its change signals compare. |
-| `src/schedules.ts` | World's commitment schedules read into occurrences for each chart: roles on a day, shares, segments, keys. |
+| `src/schedules.ts` | World's commitment schedules and deposits read into occurrences for each chart: roles on a day, shares, segments, keys, the day a payment is late. |
+| `src/loans.ts` | A loan payment's parts (escrow, a month's interest, principal) in exact minor units, and what a schedule repays as World says it. |
 | `src/store.ts` | The SQLite database: records and their revisions (World's store), and World's names last seen. |
 | `src/sample.ts` | The fictional data a sandboxed profile starts with. |
 
@@ -289,12 +290,15 @@ obligation deletes its links.
 ### Obligations
 
 `{ chart, creditor, debtor, reference, due, amount, context, contextName, notes, void, occurrence,
-estimate? }`. A party is `{ kind: "entity" }` (the chart's reporting entity) or `{ kind:
+estimate?, late?, autopay?, lateFee? }`. A party is `{ kind: "entity" }` (the chart's reporting entity) or `{ kind:
 "counterparty", id }`; exactly one party is the entity: **receivable** when it's the creditor ("Owed
 to us"), **payable** when it's the debtor ("We owe"). `amount` is the original, positive.
 `occurrence` is the key of the schedule occurrence a World schedule incurred it from (below);
 hand-entered ones have none. `estimate` is true while the amount is a variable schedule's estimate:
-changing the amount clears it.
+changing the amount clears it. `late`, `autopay` and `lateFee` are what its schedule said about
+paying it when it was incurred (`ScheduleTerms`, below): the first day it is late, that it is paid
+automatically, and the contract's late fee in the person's words. A changed due day moves `late`
+by as many days.
 
 A **settlement** `{ obligation, entry, posting, amount }` applies part of one **canonical cash
 posting** (a financial account's posting in the obligation's chart: money in for a receivable,
@@ -304,8 +308,9 @@ one obligation can have several payments, but a posting's settlements never exce
 the claim (a fee), negative lowers it (a credit).
 
 **Outstanding** is the amount plus adjustments less settlements; **status** is void, else paid
-when nothing is outstanding, else overdue past its due day, else partly paid when something is
-settled, else open. Neither is kept. Outstanding can't go below zero (settling, an adjustment or a
+when nothing is outstanding, else overdue from the day it is late (`lateFrom`: its `late` day, else
+the day after it is due), else partly paid when something is settled, else open. Between its due
+day and its late day it is due and not late (`graceUntil` gives the last such day). Neither is kept. Outstanding can't go below zero (settling, an adjustment or a
 lower amount is refused). Once settled, an obligation's chart and direction are fixed; an entry
 change can't take a settled posting below what it settles, out of its chart or to the other sign;
 removing a posting removes its settlements.
@@ -333,11 +338,42 @@ settlement set carries `attribution` (the portions before and after), refused on
 it since. A revert records the opposite, so it reverts too. Reverting doesn't undo a suggestion's
 match: Settle it offers it again.
 
+**Settle and split** (`planSplit`, `settle-and-split`). A loan payment is interest, principal and often
+escrow in one amount. When a transaction's suggested settlement is for an obligation whose World
+schedule repays a loan (`repays`, read from World's last answer by `repaymentOn` in `src/loans.ts`),
+the arrangement has a borrowing interest rate on the due day, and a financial account of kind Loan
+in the obligation's chart is linked to that arrangement (not archived, opened by the entry's day),
+the entry can be settled and divided in one change. Only for a payable, and an entry with one
+financial posting and one other (not a transfer, not already split) whose attribution the person
+hasn't divided. The parts, in minor units, always adding up to the payment (`splitPayment`):
+
+| Part | Amount | Goes to |
+| --- | --- | --- |
+| Escrow | The schedule's `escrow`, at most the payment | An asset financial account linked to the same arrangement that isn't a loan (an escrow account the person keeps); else the entry's ledger account; else Uncategorized expenses |
+| Interest | A month's interest on what the loan account owed before the entry (`balanceBefore`), at World's yearly rate on the due day: `owed × rate ÷ 12`, rounded half up; at most the payment less escrow | The loan's own expense ledger account, "{loan account} interest" ("Maple Street mortgage interest"), found by that name anywhere in the chart, so each loan's interest adds up on its own (as a lender's yearly interest statement does); without one, Settle and split adds it (`create`, `NEW_LEDGER` in the plan until then) under Fees & interest when that is a top-level expense one, else at the top level. Reverting leaves it, unused. What the interest was for (the house) is its attribution |
+| Principal | The rest | The loan's financial account (a transfer) |
+
+The rate is decimal text in percent with up to four decimals ("6.25"); interest is computed in
+integers (`rateUnits`, ten-thousandths of a percent). A rate for savings (`on: "savings"`) is not
+what a loan costs; of several borrowing rates, the one the loan's borrower pays comes first. The
+loan's repayment kind changes nothing: a month's interest is on what is owed. The cash posting
+stays as it is, so the settlement follows every settlement rule (capacity, chart, direction); the
+other posting keeps its key with the part that stays on its ledger account, else interest; new
+postings carry the memo Interest, Principal or Escrow. Income and expense postings nobody attributed
+are attributed to the arrangement and its subject, as a settlement does. One change with two
+records: the settlement (`unsettle`) and the postings (`split`: the entry's other postings and
+their attribution before and after). Reverting `split` puts the postings and attribution back,
+refused once either changed since; the revert reverts too. What is left is an ordinary split the
+person edits. Without the loan account, the rate or `repays`, it isn't offered and the action is
+refused in words.
+
 ### Schedules, expected flows and obligations
 
-World keeps commitment schedules (rent, premiums, utilities) as terms of its arrangements; Money
-reads them from `subjects.arrangements` (World 1.4) and keeps what they mean for each chart
-(LifeOR2 §12.1 and §13). `src/schedules.ts` is pure: World's answer in, occurrences out.
+World keeps commitment schedules (rent, premiums, utilities, loan payments) and deposits as terms
+of its arrangements; Money reads them from `subjects.arrangements` (World 1.4) and keeps what they
+mean for each chart (LifeOR2 §12.1 and §13). `src/schedules.ts` is pure: World's answer in,
+occurrences out. What World 1.8 added is read defensively: an older World answers none of it, and
+nothing changes.
 
 - **Which schedules.** A chart linked to a World thing (`entity`: Me for the person's chart, a
   company's Organization) takes a schedule's occurrence when that thing is in the schedule's debtor
@@ -354,15 +390,28 @@ reads them from `subjects.arrangements` (World 1.4) and keeps what they mean for
   `estimate`), or none. The reference reads "Rent, Jan 2027" (the day for weekly and daily
   schedules, the term alone for once). The first thing in the other role on the day is the other
   party; the first thing in the arrangement's subject roles is what the money is for.
+- **Paying it** (World 1.8, `ScheduleTerms`). A schedule segment's `graceDays` (0 to 90) gives each
+  of its occurrences a `late` day, `due + graceDays + 1` (`lateDay`): overdue only from that day.
+  `autopay` says it is paid automatically (nothing settles on its own) and `lateFee` is the
+  contract's late fee as text. An occurrence carries them; the expected flow keeps them, and the
+  obligation it becomes. `repays` (`{ term, name }`, a loan term of the same arrangement) and
+  `escrow` are read when a payment is settled (Settle and split, above), not kept.
+- **Deposits** (World 1.8). A deposit term answers its money as `flows`, `[{ date, from, to,
+  amount, currency, name }]` (its payment and its return; `from` and `to` are roles). Each flow is
+  an occurrence by the same rules: the entity in `from` pays, in `to` receives, its share of the
+  role as above; key `world:<term>:<date>`; the reference is the flow's `name`. Who is in a role on
+  a day outside the arrangement (a return after it ended) is who was in it on its last day.
+  Malformed flows are left out; a deposit without `flows` gives nothing.
 - **Currency.** Occurrences in another currency than their chart's are left out, and Obligations
   names their schedules: "Not shown: Rent (Harbor View lease) is in EUR, and Personal's books are
   in USD. Moving money between currencies comes later."
 - **Expected flows** (`expected`, `ExpectedState`): `{ chart, occurrence, term, termName,
   arrangement, arrangementName, reference, date, amount, estimate, direction, parties, subject,
-  subjectName, obligation, void }`, one per chart and key, its first revision valid from its date.
+  subjectName, obligation, void, late?, autopay?, lateFee? }`, one per chart and key, its first
+  revision valid from its date. The last three are there only when the schedule says so.
 - **Reconciling** (`syncSchedules`, in one transaction, idempotent: the same answer writes nothing):
-  a new occurrence is added; one kept and not incurred takes World's date, amount and parties now
-  (a revision when something changed); one kept, not incurred and missing from World's answer (the
+  a new occurrence is added; one kept and not incurred takes World's date, amount, parties and what
+  the schedule says about paying it now (a revision when something changed); one kept, not incurred and missing from World's answer (the
   schedule deleted, ended, its dates moved, the entity out of the role) is voided, and comes back if
   World schedules it again. Once its date has come it is **incurred**: an obligation is added with its
   key and reference, between the chart's entity and the counterparty for the first thing in the
@@ -390,8 +439,10 @@ the catalog: `subjects.list { limit: 500, types: [thing, arrangement, event], ar
 when the service becomes available (`onServiceState`), when World says its subjects changed
 (`onServiceChange`, ToolBelt 0.47 and later) and when a render finds it older than 30 seconds.
 With a provider at 1.4 or later it also asks `subjects.arrangements {}`: each arrangement's
-subject things, for suggestions, and its commitment schedules, which `arranged` brings expected
-flows and obligations in step with (above). It draws again when the answer or Money changed. Money sends World nothing of its own
+subject things, for suggestions, and its commitment schedules and deposits, which `arranged` brings
+expected flows and obligations in step with (above); the arrangements as last answered stay at hand
+(`arrangements()`) for what a loan payment repays. It draws again when the answer, a term or Money
+changed. Money sends World nothing of its own
 through `subjects`; what World reads from Money goes through `attributions` (below), when the
 person allows World to use it.
 
@@ -445,7 +496,7 @@ ask again when they show a drawer.
 
 ## The obligations service
 
-Money provides `obligations` (API 1.0.0, in `services.provides`; capability `services`, with
+Money provides `obligations` (API 1.1.0, in `services.provides`; capability `services`, with
 `services.changes` for its signals): for World's schedule occurrences, whether the money is paid.
 World coordinates reminders and what is to be done about each occurrence; Money answers only "is
 it paid?". It reads and keeps nothing for a caller (`forget` has nothing to delete) and answers
@@ -466,6 +517,7 @@ horizon, in another currency, or an incurred obligation the person deleted).
 | `outstanding` | What's still owed: amount plus adjustments less settlements; 0 once void; an expected flow's predicted amount (null without one). |
 | `currency`, `decimals` | Its chart's currency and that currency's minor unit's decimals. |
 | `due` | The day it's due (`YYYY-MM-DD`). |
+| `late` | 1.1.0: the first day it is late, when its schedule gives days of grace (`due + graceDays + 1`); else `null`. |
 | `settledOn` | Once succeeded by settlements: the day of the last settling journal entry. |
 | `estimate` | The amount is a variable schedule's estimate. |
 | `screen`, `select` | `"obligations"` and the obligation's (or expected flow's) id as text: `ctx.navigate(screen, { plugin: "money", select })` opens it in Money. |
@@ -481,7 +533,7 @@ horizon, in another currency, or an incurred obligation the person deleted).
 | An expected flow not yet incurred | `open` | "Expected, not due yet" |
 | An expected flow World no longer schedules (void) | `canceled` | "No longer scheduled" |
 
-Overdue isn't a state: a consumer derives it from `due`. Money has no write-off, so it never
+Overdue isn't a state: a consumer derives it from `late`, else `due`. Money has no write-off, so it never
 answers `failed`; a written-off obligation would be the one case for it, should Money add one.
 
 An occurrence is kept per chart: when several charts take the same key (Me pays, a company I run
@@ -491,7 +543,7 @@ was deleted answers nothing.
 
 **Change signals.** Beside `attributions`' comparison, after a committed write Money compares a
 fingerprint of what `status` answers for every key it keeps (state, reason, amounts, due day,
-settled day, currency, estimate and the row) with the one consumers last heard, and notifies
+late day, settled day, currency, estimate and the row) with the one consumers last heard, and notifies
 `obligations` with `{ ids }` holding the keys that differ, or no ids when more than 100 differ
 (`SIGNAL_LIMIT`). A settlement, an adjustment, a void or restore, a schedule's change in World and
 incurring on a new day are writes and are told; time passing alone isn't (overdue is derived).
@@ -536,7 +588,10 @@ financial account first" without accounts, else what N and T do.
   portions or there are several postings (each portion's Edit, Split off, Remove), **Settles**
   (Settle, which opens Settle a monetary obligation; each settlement's Remove; while `suggested`,
   "Looks like it pays Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1." and
-  Settle it, the card's filled, labelled button),
+  Settle it, the card's filled, labelled button; while `splittable`, Settle and split, labelled
+  beside it, and a second line with its figures: "Settle and split also divides it: interest
+  $1,203.11 to Fees & interest: Maple Street mortgage interest (new), principal $496.89 to Maple
+  Street mortgage, escrow $450.00 to Home: Rent or mortgage.", "(new)" while it is still to add),
   **Documents** (Add document; Open, Show in Finder, Edit, Remove).
 
 **Financial accounts** (`screen:accounts`): the table `accounts`, Financial account (its kind
@@ -555,8 +610,11 @@ the `counterparty` form, its ten newest journal entries and its monetary obligat
 
 **Monetary obligations** (`screen:obligations`): one table, `obligations`, so it fills the screen
 and keeps what's owed in view on a phone. Monetary obligation (counterparty · reference, with
-direction, how soon ("In 5 days", "Due today", "3 days overdue"), context and, with several charts,
-chart under it), Due (red when overdue), Amount, Outstanding and Status (Open, Partly settled,
+direction, how soon ("In 5 days", "Due today", "3 days overdue", counted from its last day on
+time: its due day, or the last of its days of grace), "Paid automatically" when its
+schedule says so (and a bolt beside the title, which a narrow row keeps), context and, with several
+charts, chart under it; within its days of grace the line starts "Late after Dec 16 · due Dec 1",
+before the direction, the late day first so a phone keeps it, and nothing is red), Due (red when overdue), Amount, Outstanding and Status (Open, Partly settled,
 Settled, Overdue in red, Void; an estimate's dashed mark), grouped by urgency (Overdue, Next 7
 days, Later), soonest due first; a group's outstanding is in its header only when its rows all go
 one way (money owed to the person and money they owe are never added). After Later comes **Expected
@@ -565,8 +623,9 @@ with the fact `expected`, titled the same way, by the party who becomes the obli
 counterparty ("Jordan Lee · Rent, Jan 2027"; anyone else in that role is in its drawer; an
 estimate has a dashed mark), with direction, how soon, the arrangement and chart under it, Amount
 and Outstanding the predicted amount (Outstanding muted: nothing is owed yet) and Status
-"Expected". They offer no action and no editable field; each drawer gives its amount and day, the
-commitment schedule and arrangement, who pays or receives and what it is for. Read only: the
+"Expected". They offer no action and no editable field; each drawer gives its amount and day, and
+under **From World** the commitment schedule and arrangement, who pays or receives, what it is
+for, "Paid automatically" and "Late after" its last day of grace with the late fee. Read only: the
 schedule changes in World. Settled and Void (shown by the Status filter) come last. A muted line
 under the table says when the expected flows are as last seen (World isn't connected), another
 names schedules in another currency. On a narrow screen Amount, Status and Due give way;
@@ -577,9 +636,12 @@ summary gives what's receivable and payable and the expected flows' money in and
 currency. Row actions: Settle with a journal entry (S), Void or Restore (revertible),
 Delete. New (N): Direction, Chart of accounts, Counterparty (free form), Reference, Amount, Due,
 Context, Notes. The drawer: the `obligation` form, Outstanding, Settlements and Adjustments in
-figures, **Settlements** (Settle with a journal entry: pick an entry's Posting and an amount; each
+figures, then, for one whose schedule says it is paid automatically or gives days of grace,
+**From World** (the schedule, "Paid automatically", "Late after Dec 16, 2026" with the late fee),
+**Settlements** (Settle with a journal entry: pick an entry's Posting and an amount; each
 Remove and Open), **Adjustments** (Add adjustment: signed amount, day, reason; each Remove) and
-**Documents**.
+**Documents**. Within its days of grace Outstanding's hint reads "Late after Dec 16, 2026" and nothing is red; it
+sits with what is due in the next 7 days.
 
 **Settings** (`screen:settings`, `role: "settings"`): the **Charts of accounts** card (table
 `charts`: Chart of accounts, Reporting entity, Currency (its name under it, a lock once fixed),
@@ -596,7 +658,10 @@ Studio Ltd beside Personal), `SAMPLE_ACCOUNTS` (one archived), `SAMPLE_COUNTERPA
 `SAMPLE_TRANSACTIONS` with `SAMPLE_SPLITS` and `SAMPLE_ATTRIBUTIONS`, `SAMPLE_TRANSFERS` (a
 cross-chart salary), `SAMPLE_OBLIGATIONS` (an invoice partly paid, a bill overdue, one paid) and
 `SAMPLE_RECEIPTS` (one written into the data folder, one left missing), dated back from today. All
-fictional, once.
+fictional, once. When World's sample answers a Maple Street mortgage whose payment repays its loan
+(World 1.8), `SAMPLE_MORTGAGE` adds, once: the loan account Maple Street mortgage linked to that
+arrangement, and its payments from Everyday checking, the one before the latest settled and split
+already, the latest left for the person to try Settle and split on (earlier ones are dropped).
 
 ## Agents
 
@@ -615,17 +680,19 @@ label. Agents set money fields as "1234.50 USD", in the chart's currency. Splits
 settlements, adjustments and documents are lists (`agent.lists`): agents run an item's action with
 row and item. Deletes and removals are `destructive` and always ask (removing a portion, which
 merges it into another, is `write`); Settle it (`settle-suggested`, a transaction's drawer while
-`suggested`) is `write`; Upcoming's rows have no actions; Open and Show in Finder are `external`. Following links
+`suggested`) and Settle and split (`settle-and-split`, while `splittable`) are `write`; an obligation's
+facts say `autopay` and `grace` (due, not late yet); Upcoming's rows have no actions; Open and Show in Finder are `external`. Following links
 between screens (`open-transaction`, `open-obligation`) is the person's only.
 
 **Approval previews** (`preview: true`, `onPreview` → `src/preview.ts`): New journal entry's and
-Transfer's Save, Settle it and both Settle dialogs' Save, Remove settlement, Void, Restore and both
+Transfer's Save, Settle it, Settle and split and both Settle dialogs' Save, Remove settlement, Void, Restore and both
 Deletes answer a summary the approval draws: the verb, the record (an obligation by its title, an
 entry by its counterparty or transfer), its facts on chips (amount, account, date, ledger account;
 an obligation's outstanding, original amount and due day), what it adds or sets ("Settled with:
 $2,000.00 of the Dec 2, 2026 payment into Everyday checking", "Status: Overdue → Void") and one
 closing line (what stays outstanding, the attribution a settlement sets, what a delete takes with
-it, a new counterparty). A draft or row Money would refuse is unavailable with Money's reason.
+it, a new counterparty). Settle and split adds one line per part ("Interest: $1,203.11 to Fees &
+interest"). A draft or row Money would refuse is unavailable with Money's reason.
 
 ## Tests
 
@@ -642,13 +709,21 @@ counterparties, documents, obligations, settlements' capacity and adjustments.
 keys, the horizon and the books start, the arrangement's end, once and variable schedules, a shared
 role), syncing (incurring, counterparties by link, idempotence), reconciling (incurred kept, future
 following, a deleted obligation not made again, voiding and coming back), estimates, settlement
-suggestions and the attribution a settlement gives.
+suggestions and the attribution a settlement gives; grace days, autopay and the late fee (read,
+kept, absent from an older World, status within and after the days of grace), a deposit's flows as
+occurrences and records, and a loan payment's plan (where each part goes, what refuses it).
+`test/loans.test.ts`: rates as text, a month's interest in exact minor units, a 25-year loan's
+first payments against its amortization table, parts that always add up, and what a schedule
+repays as World answers it (the rate on the day, savings rates left out, an older World).
 `test/plugin.test.ts` runs the plugin on the SDK's fake host with a fake World `subjects` service,
 checking every render against the declaration (`host.rejected`) and every message against the
 host's validators (`host.invalid`): every screen, drawers, dialogs and refusals, a typed new
 counterparty and its default category, In or out and signs, World fields only with World, World subjects and contexts (the suggestion,
 names kept without World, a change signal), World's schedules (Upcoming and obligations, Settle it,
-a rent change, without World, a new day, deletion, another currency), splits and portions, both kinds of transfer, settling
+a rent change, without World, a new day, deletion, another currency), a schedule's days of grace
+and autopay on rows, drawers and the service, a deposit's payment and return, Settle and split (its
+card, approval preview, records, both reverts, refusals, a part payment, a World that says nothing
+of it), splits and portions, both kinds of transfer, settling
 from either side, Clear, Archive and Void with their reverts, each chart's currency (the person's
 for a new one, fixed once used, a chart in euros beside one in dollars, transfers refused between
 them), the person's region (switching to Germany redraws every screen, reads typed amounts its way
@@ -659,7 +734,8 @@ touched, nothing for an unrelated change or without `services.changes`), the obl
 (an expected flow open with its predicted amount, partly paid open, settled succeeded with its
 day, void canceled, a schedule World stopped canceled, unknown keys left out, refused params) and
 its signals (the keys a settlement, a void and World's change touched), the map's effects, the
-vocabularies and the sandbox sample (in US dollars whatever the person's currency).
+vocabularies and the sandbox sample (in US dollars whatever the person's currency; the mortgage
+with a World that answers it, and without).
 `scripts/verify-package.ts` runs the built archive as ToolBelt does, adds an account and a
 transaction through events and checks `money.sqlite` keeps the account, its opening entry and the
 transaction's balanced entry.

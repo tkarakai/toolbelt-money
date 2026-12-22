@@ -62,6 +62,22 @@ follows; what's already due or paid stays as it was. When an entry looks like it
 counterparty, about the amount, near the due day), its drawer says so: **Settle it** settles it and
 says what the payment was for (the arrangement and what it's about), unless you already have.
 
+What a schedule says about paying it comes along (a World whose `subjects` is 1.8 or later). With days of grace, a
+payment is overdue only once they have run out: until then its row reads "Late after Dec 16 ·
+due Dec 1" and nothing is red. One that is **paid automatically** says so under its title and in its
+drawer; Money still waits for you to confirm the payment. A **deposit**'s payment and its return
+are expected flows and monetary obligations like any other.
+
+A **loan payment** is interest, principal and often escrow in one amount. When World's schedule
+says which loan a payment repays, the arrangement has an interest rate, and a financial account of
+kind Loan is linked to that arrangement, the drawer also offers **Settle and split** and says what
+it would book: "interest $1,203.11 to Fees & interest: Maple Street mortgage interest, principal
+$496.89 to Maple Street mortgage, escrow $450.00 to Home: Rent or mortgage". Interest is a month of
+the yearly rate on what the loan account owed before the payment, on the loan's own ledger account
+(added the first time; what it was for, the house, is its attribution); escrow is what the schedule names (to an escrow account linked to
+the same arrangement, if you keep one); the rest is principal, a transfer that takes the loan
+down. It is one change you can revert, and it leaves an ordinary split you can edit.
+
 **Settings** (ToolBelt's Settings → Plugin settings → Money) holds the **charts of accounts** (one
 per person or business, optionally linked to World), each with its **currency** (yours from
 ToolBelt's Language & region to start; it can change until the chart has entries), and each
@@ -104,5 +120,6 @@ Try a build in ToolBelt's plugin development mode with a sandboxed profile
 ([docs](https://github.com/tkarakai/toolbelt/blob/main/docs/plugin-development.md)): a sandboxed
 profile starts with a fictional person's and company's books: accounts, counterparties,
 journal entries with postings and attribution, a salary between the two, invoices and a sample receipt
-in Money's own data folder. How it works: [docs/architecture.md](docs/architecture.md). Releases:
+in Money's own data folder; beside a sandboxed World whose sample mortgage says what its payment
+repays, also that mortgage's loan account and a payment to try Settle and split on. How it works: [docs/architecture.md](docs/architecture.md). Releases:
 [docs/releases.md](docs/releases.md).
