@@ -81,7 +81,8 @@ down. It is one change you can revert, and it leaves an ordinary split you can e
 **Settings** (ToolBelt's Settings → Plugin settings → Money) holds the **charts of accounts** (one
 per person or business, optionally linked to World), each with its **currency** (yours from
 ToolBelt's Language & region to start; it can change until the chart has entries), and each
-chart's **ledger accounts**, optionally under a parent account one level deep (Food: Groceries). Deleting a ledger
+chart's **ledger accounts**, optionally under a parent account one level deep (Food: Groceries). A ledger
+account's drawer changes its name, type and parent account as you type. Deleting a ledger
 account in use asks where its postings go.
 
 - **Amounts and dates are written your region's way.** Every amount and date follows ToolBelt's

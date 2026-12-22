@@ -266,7 +266,6 @@ export const L = {
 	entityName: "Entity's name",
 	newLedger: `New ${N.ledger}`,
 	newLedgerTitle: `New ${N.ledger}`,
-	editLedgerTitle: "Edit {name}",
 	type: "Type",
 	group: "Parent account",
 	used: "Used",

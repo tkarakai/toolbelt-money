@@ -60,7 +60,7 @@ export const obligationFacts = (o: { void: boolean; estimate?: boolean; occurren
 	...(grace && { grace: true }),
 });
 export const expectedFacts = (e: { estimate: boolean; autopay?: boolean }): Facts => ({ expected: true, ...(e.estimate && { estimate: true }), ...(e.autopay && { autopay: true }) });
-export const ledgerFacts = (f: { used: boolean; first: boolean; last: boolean; fixed: boolean }): Facts => Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
+export const ledgerFacts = (f: { used: boolean; first: boolean; last: boolean; fixed: boolean; grouped: boolean; holds: boolean }): Facts => Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 export const chartFacts = (f: { used: boolean; first: boolean; last: boolean; only: boolean }): Facts => Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 
 /** What the vocabularies read from the running plugin's data (plugin.ts binds them when it starts). */
@@ -208,7 +208,7 @@ export const ui = declarePlugin({
 			},
 		},
 		[surface(SETTINGS)]: {
-			purpose: `Settings: the ${N.Charts.toLowerCase()} (one per ${N.entity}, each in its own currency) with their ${N.ledgers}.`,
+			purpose: `Settings: the ${N.Charts.toLowerCase()} (one per ${N.entity}, each in its own currency) with their ${N.ledgers}. A ${N.ledger}'s drawer changes its name, type and ${L.group.toLowerCase()}.`,
 			tables: {
 				charts: {
 					row: `A ${N.chart}, titled by its name, with its ${N.entity} and currency.`,
@@ -216,11 +216,14 @@ export const ui = declarePlugin({
 				},
 				ledgers: {
 					row: `A ${N.ledger}, titled by its name, in its ${N.chart} and type.`,
+					forms: ["ledger"],
 					facts: {
 						used: { describe: `${N.Entries} or ${N.counterparties} use it: deleting it asks where they move.` },
 						first: { describe: "It is first among its siblings." },
 						last: { describe: "It is last among its siblings." },
 						fixed: { describe: `A system ${N.ledger} or a ${N.account}'s: it can be renamed only.` },
+						grouped: { describe: `It is under a parent account and has its type.` },
+						holds: { describe: `Other ${N.ledgers} are under it: it can't go under another.` },
 					},
 				},
 			},
@@ -291,7 +294,6 @@ export const ui = declarePlugin({
 		"move-chart-up": { effect: "write", label: L.moveUp, on: "rows:charts", when: { first: false }, icon: "arrow-up" },
 		"move-chart-down": { effect: "write", label: L.moveDown, on: "rows:charts", when: { last: false }, icon: "arrow-down" },
 		"new-ledger": { effect: "view", label: L.newLedger, on: `page:${SETTINGS}`, opens: "ledger", icon: "plus", primary: true, describe: `Adds an income or expense ${N.ledger} to a ${N.chart}. It opens its dialog, whose Save adds it.` },
-		"edit-ledger": { effect: "view", label: L.edit, on: "rows:ledgers", opens: "ledger", icon: "pencil", key: "e", inline: true, describe: `Changes a ${N.ledger}: its name, and an income or expense one's type and ${L.group.toLowerCase()}.` },
 		"save-ledger": { effect: "write", describe: `The ${N.ledger} dialog's Save: adds it, or changes it.` },
 		"delete-ledger": { effect: "destructive", label: L.delete, on: "rows:ledgers", when: { used: false, fixed: false }, confirm: `Delete this ${N.ledger}? Those under it move to the top level.`, icon: "trash-2", tone: "destructive", describe: `Deletes an income or expense ${N.ledger} nothing uses.` },
 		"delete-used-ledger": { effect: "view", label: L.deleteMore, on: "rows:ledgers", when: { used: true, fixed: false }, opens: "ledger-delete", icon: "trash-2", tone: "destructive", describe: `Deletes an income or expense ${N.ledger} in use: its dialog asks the ${N.ledger} its ${N.postings} move to (or Uncategorized income or expenses).` },
@@ -315,7 +317,7 @@ export const ui = declarePlugin({
 		"settle-obligation": { title: L.settleWithTitle, forms: ["settle-obligation-draft"], submit: ["save-settle-obligation"] },
 		"adjustment-new": { title: L.addAdjustmentTitle, forms: ["adjustment-draft"], submit: ["save-adjustment"] },
 		chart: { title: "{title}", forms: ["chart-draft"], submit: ["save-chart"], facts: { locked: { describe: `It has ${N.entries} or ${N.obligations}: its currency is fixed.` }, worldEntity: { describe: `Its ${N.entity} is chosen from World: Money keeps World's name for it.` } } },
-		ledger: { title: "{title}", forms: ["ledger-draft"], submit: ["save-ledger"], facts: { editing: { describe: `It changes a ${N.ledger} that is there.` }, fixed: { describe: `A system ${N.ledger} or a ${N.account}'s: only its name changes.` } } },
+		ledger: { title: L.newLedgerTitle, forms: ["ledger-draft"], submit: ["save-ledger"] },
 		"ledger-delete": { title: L.deleteLedgerTitle, forms: ["ledger-move"], submit: ["confirm-delete-ledger"] },
 	},
 	forms: {
@@ -418,13 +420,22 @@ export const ui = declarePlugin({
 				currency: { label: L.currency, type: "combobox", options: { vocabulary: "currencies" }, describe: `The currency its books are kept in, by ISO code (Vocabulary "currencies"); the person's currency (Language & region) unless set. Fixed once it has ${N.entries} or ${N.obligations}.`, when: { locked: false } },
 			},
 		},
+		// A ledger account's drawer: a system one's or a financial account's is only renamed.
+		ledger: {
+			effect: "write",
+			fields: {
+				name: { label: L.name, type: "text", describe: `Its name (Groceries). A ${N.account}'s ${N.ledger} has the ${N.account}'s name: renaming it renames the ${N.account}.` },
+				type: { label: L.type, type: "select", options: LEDGER_TYPE_OPTIONS, describe: `Income or expense; those under it change with it.`, when: { fixed: false, grouped: false } },
+				parent: { label: L.group, type: "combobox", options: { vocabulary: "category-groups" }, describe: `The ${L.group.toLowerCase()} it is under (Vocabulary "category-groups": top-level income and expense ${N.ledgers} of its ${N.chart}), or "" for none; under one, it takes its type. One level deep.`, when: { fixed: false, holds: false } },
+			},
+		},
 		"ledger-draft": {
 			effect: "view",
 			fields: {
-				chart: { label: L.chart, type: "select", options: { vocabulary: "charts" }, describe: `The ${N.chart} it is in (Vocabulary "charts").`, when: { editing: false } },
+				chart: { label: L.chart, type: "select", options: { vocabulary: "charts" }, describe: `The ${N.chart} it is in (Vocabulary "charts").` },
 				name: { label: L.name, type: "text", describe: `Its name (Groceries).` },
-				type: { label: L.type, type: "select", options: LEDGER_TYPE_OPTIONS, describe: `Income or expense. One under a parent account has its type.`, when: { fixed: false } },
-				parent: { label: L.group, type: "combobox", options: { vocabulary: "category-groups" }, describe: `The ${L.group.toLowerCase()} it is under (Vocabulary "category-groups": top-level income and expense ${N.ledgers} of its ${N.chart}), or "" for none. One level deep.`, when: { fixed: false } },
+				type: { label: L.type, type: "select", options: LEDGER_TYPE_OPTIONS, describe: `Income or expense. One under a parent account has its type.` },
+				parent: { label: L.group, type: "combobox", options: { vocabulary: "category-groups" }, describe: `The ${L.group.toLowerCase()} it is under (Vocabulary "category-groups": top-level income and expense ${N.ledgers} of its ${N.chart}), or "" for none. One level deep.` },
 			},
 		},
 		"ledger-move": {

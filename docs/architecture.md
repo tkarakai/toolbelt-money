@@ -689,9 +689,13 @@ Financial accounts; Edit, Move up and down, Delete; New chart of accounts: Name 
 these books"), Reporting entity from World, Entity's name (only while no entity is chosen from
 World: whose books, by name), Currency, which the dialog leaves out once it is fixed) and the **Ledger
 accounts** card (table `ledgers`, grouped by chart and type: Ledger account, Parent account, Used;
-Edit, Move up and down among siblings, Delete (at once when unused, else `ledger-delete`, which
+Move up and down among siblings, Delete (at once when unused, else `ledger-delete`, which
 asks where its postings go); New ledger account: Chart of accounts, Name, Type, Parent account).
-System and financial accounts' ledger accounts are only renamed here.
+A ledger account's drawer (form `ledger`, saved as it changes) has its Name, Type (top-level only:
+one under a parent account has its type, fact `grouped`) and Parent account (not for one with
+others under it, fact `holds`), what it is and how
+often it is used, and its history. System and financial accounts' ledger accounts (fact `fixed`)
+are only renamed there; renaming a financial account's renames the account.
 
 **Sandbox mode**: a sandboxed profile without accounts starts with `SAMPLE_CHARTS` (Northwind
 Studio Ltd beside Personal), `SAMPLE_ACCOUNTS` (one archived), `SAMPLE_COUNTERPARTIES`,

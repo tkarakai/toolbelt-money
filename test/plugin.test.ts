@@ -1039,7 +1039,7 @@ test("Settings: charts of accounts, with New (a business's categories), Edit, Mo
 	expect(row(S, "Personal", "charts").actions).toEqual(["edit-chart"]);
 });
 
-test("Settings: categories, grouped by chart and type, with New, Edit, Move and Delete (moving what used it)", async () => {
+test("Settings: categories, grouped by chart and type, with New, a drawer, Move and Delete (moving what used it)", async () => {
 	await start(books);
 	await event(S, "new-ledger", {});
 	await draft(S, "ledger-draft", "name", "Pets");
@@ -1052,10 +1052,21 @@ test("Settings: categories, grouped by chart and type, with New, Edit, Move and 
 	const at = before.indexOf("Pets");
 	await event(S, "move-up", { rowId: pets.id });
 	expect(titles(S, "ledgers").slice(at - 1, at + 1)).toEqual(["Pets", before[at - 1]]);
-	await event(S, "edit-ledger", { rowId: pets.id });
-	await draft(S, "ledger-draft", "parent", "Home");
-	await event(S, "save-ledger", { dialog: "ledger" });
+	// Its drawer changes it, each field as it changes.
+	const paneFields = (title: string) => row(S, title, "ledgers").pane[0].fields.map((f: any) => f.id);
+	expect(paneFields("Pets")).toEqual(["name", "type", "parent"]);
+	// A parent account with others under it stays at the top level.
+	expect(paneFields("Home")).toEqual(["name", "type"]);
+	expect((await event(S, "field", { form: "ledger", field: "type", value: "income", rowId: pets.id })).error).toBeUndefined();
+	expect(row(S, "Pets", "ledgers").group[0].label).toBe("Income");
+	expect((await event(S, "field", { form: "ledger", field: "parent", value: "Home", rowId: pets.id })).error).toBeUndefined();
+	// Under Home, it takes its type, and its type is no longer its own to change.
 	expect(row(S, "Pets", "ledgers").cells.group).toBe("Home");
+	expect(row(S, "Pets", "ledgers").group[0].label).toBe("Expenses");
+	expect(paneFields("Pets")).toEqual(["name", "parent"]);
+	expect((await event(S, "field", { form: "ledger", field: "type", value: "income", rowId: pets.id })).error).toBeDefined();
+	expect((await event(S, "field", { form: "ledger", field: "name", value: "Pet care", rowId: pets.id })).error).toBeUndefined();
+	expect(titles(S, "ledgers")).toContain("Pet care");
 	expect((await event(S, "delete-ledger", { rowId: pets.id })).error).toBeUndefined();
 	// A used one moves its postings to another category first.
 	const groceries = row(S, "Groceries", "ledgers");
@@ -1066,11 +1077,12 @@ test("Settings: categories, grouped by chart and type, with New, Edit, Move and 
 	expect(table(T).rows.filter((r: any) => sub(r.cells.counterparty) === "Shopping")).toHaveLength(2);
 	// System and account ledger accounts are only renamed.
 	const uncategorized = row(S, "Uncategorized expenses", "ledgers");
-	expect(uncategorized.actions).toEqual(["edit-ledger"]);
-	await event(S, "edit-ledger", { rowId: row(S, "Visa card", "ledgers").id });
-	expect(dialogFormOf(S).fields.map((f: any) => f.id)).toEqual(["name"]);
-	await draft(S, "ledger-draft", "name", "Visa");
-	await event(S, "save-ledger", { dialog: "ledger" });
+	expect(uncategorized.actions).toEqual([]);
+	expect(paneFields("Uncategorized expenses")).toEqual(["name"]);
+	expect(paneFields("Visa card")).toEqual(["name"]);
+	expect((await event(S, "field", { form: "ledger", field: "parent", value: "Home", rowId: row(S, "Visa card", "ledgers").id })).error).toBeDefined();
+	// Renaming a financial account's ledger account renames the account.
+	expect((await event(S, "field", { form: "ledger", field: "name", value: "Visa", rowId: row(S, "Visa card", "ledgers").id })).error).toBeUndefined();
 	expect(titles(A)).toContain("Visa");
 });
 
