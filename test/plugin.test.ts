@@ -1775,6 +1775,58 @@ test("obligations: an occurrence's status by its key, settled succeeded, void ca
 	expect(await host!.forget("obligations", WORLD_CALLER.caller)).toMatchObject({ ok: true });
 });
 
+// ── The accounts service ──
+
+const linkedTo = async (arrangements: string[]) => {
+	const answer = await host!.call("accounts", "linked", { arrangements }, WORLD_CALLER);
+	if (!answer.ok) throw new Error(answer.error.code);
+	return (answer.data as { items: any[] }).items;
+};
+
+test("accounts: each arrangement's linked financial accounts with their balances; linking, a new entry and unlinking signal the arrangement", async () => {
+	await start((m) => {
+		books(m);
+		const card = m.accountNamed("Visa card")!;
+		m.changeAccount(card.id, { arrangement: "3", arrangementName: "Car lease" });
+	});
+	const [checking, visa] = withMoney((m) => [m.accountNamed("Everyday checking")!.id, m.accountNamed("Visa card")!.id]);
+	// The card owes: below zero, as Money shows it; nothing on it is cleared but the opening.
+	expect(await linkedTo(["3", "99", "3"])).toEqual([
+		{ arrangement: "3", accounts: [{ id: visa, name: "Visa card", kind: "credit", type: "liability", chart: "Personal", currency: "USD", decimals: 2, balance: -24_520, cleared: -20_000, opened: "2026-11-01", archived: false, screen: "accounts", select: String(visa) }] },
+		{ arrangement: "99", accounts: [] },
+	]);
+	await settle();
+	host!.serviceNotifies.length = 0;
+	// Linking the checking account too: the arrangement's answer changed.
+	await event(A, "field", { form: "account", field: "arrangement", value: "Car lease", rowId: String(checking) });
+	await settle();
+	expect(host!.serviceNotifies.filter((n) => n.service === "accounts")).toEqual([{ service: "accounts", ids: ["3"] }]);
+	expect((await linkedTo(["3"]))[0].accounts.map((a: any) => [a.name, a.balance])).toEqual([
+		["Everyday checking", 398_701],
+		["Visa card", -24_520],
+	]);
+	// A new journal entry on a linked account changes its balance: signalled.
+	host!.serviceNotifies.length = 0;
+	await event(T, "new-transaction", {});
+	await draft(T, "transaction-draft", "account", String(checking));
+	await draft(T, "transaction-draft", "counterparty", "Greenleaf Market");
+	await draft(T, "transaction-draft", "amount", "-20");
+	await event(T, "save-transaction", { dialog: "transaction-new" });
+	await settle();
+	expect(host!.serviceNotifies.filter((n) => n.service === "accounts")).toEqual([{ service: "accounts", ids: ["3"] }]);
+	expect((await linkedTo(["3"]))[0].accounts[0].balance).toBe(396_701);
+	// Unlinking both: the arrangement answers no accounts, and was signalled.
+	host!.serviceNotifies.length = 0;
+	await event(A, "field", { form: "account", field: "arrangement", value: "", rowId: String(checking) });
+	await event(A, "field", { form: "account", field: "arrangement", value: "", rowId: String(visa) });
+	await settle();
+	expect(host!.serviceNotifies.filter((n) => n.service === "accounts").flatMap((n) => n.ids)).toContain("3");
+	expect(await linkedTo(["3"])).toEqual([{ arrangement: "3", accounts: [] }]);
+	for (const bad of [{}, { arrangements: [] }, { arrangements: [3] }, { arrangements: Array.from({ length: 101 }, (_, i) => `${i}`) }, null])
+		expect(await host!.call("accounts", "linked", bad, WORLD_CALLER)).toMatchObject({ ok: false, error: { code: "invalid" } });
+	expect(await host!.forget("accounts", WORLD_CALLER.caller)).toMatchObject({ ok: true });
+});
+
 // ── Sandbox, hosts and the map ──
 
 test("a sandboxed profile starts with the fictional sample once; receipts only say what they'd open", async () => {

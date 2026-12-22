@@ -98,8 +98,10 @@ account in use asks where its postings go.
   saw. Allow Money to use World's subjects in ToolBelt's plugin manager. In turn, Money offers
   World what was spent on and earned from each of your people, things, arrangements and
   events (its `attributions` service, described in [docs/architecture.md](docs/architecture.md#the-attributions-service)),
-  and whether each payment of World's schedules is paid (its `obligations` service,
-  [docs/architecture.md](docs/architecture.md#the-obligations-service)), once you allow World to use them.
+  whether each payment of World's schedules is paid (its `obligations` service,
+  [docs/architecture.md](docs/architecture.md#the-obligations-service)) and the balances of the
+  financial accounts you link to an arrangement in World (its `accounts` service,
+  [docs/architecture.md](docs/architecture.md#the-accounts-service)), once you allow World to use them.
 - **Agents** you allow in Settings → Agent Access can read Money and add or change things; each
   change asks you first.
 
