@@ -9,6 +9,7 @@ import { dataDir, DEFAULT_PREFERENCES, formatTime, InvalidInput, parseMoney, PER
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { about, aboutParams, ATTRIBUTIONS, changedIds, fingerprints, IDS_LIMIT } from "./attributions";
+import { ACCOUNTS_SERVICE, ARRANGEMENTS_LIMIT, linked as linkedAccounts, linkedFingerprints, linkedParams } from "./accounts";
 import { OBLIGATIONS_SERVICE, SIGNAL_LIMIT, status as obligationStatus, statusFingerprints, statusParams } from "./obligations";
 import { ACCOUNTS, bindLists, COUNTERPARTIES, OBLIGATIONS, SETTINGS, surface, TRANSACTIONS, ui } from "./declared";
 import { L, N } from "./labels";
@@ -100,6 +101,8 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 	let told: Map<string, string> | undefined;
 	/** What `obligations` could answer per occurrence key when consumers last heard. */
 	let toldStatus: Map<string, string> | undefined;
+	/** What `accounts` could answer per arrangement id when consumers last heard. */
+	let toldLinked: Map<string, string> | undefined;
 	let telling: ReturnType<typeof setTimeout> | undefined;
 	/** The person's language and region preferences (ToolBelt's Settings → Language & region). */
 	const prefs = () => context?.preferences ?? DEFAULT_PREFERENCES;
@@ -808,14 +811,14 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 
 	/**
 	 * After a write has committed (a later tick), tells `attributions` consumers which subject and
-	 * context ids may answer differently now, and `obligations` consumers which occurrence keys;
-	 * many ids at once say "anything may have changed".
+	 * context ids may answer differently now, `obligations` consumers which occurrence keys and
+	 * `accounts` consumers which arrangement ids; many ids at once say "anything may have changed".
 	 */
 	function tellLater(ctx: Context) {
-		if (telling || !told || !toldStatus) return;
+		if (telling || !told || !toldStatus || !toldLinked) return;
 		telling = setTimeout(() => {
 			telling = undefined;
-			if (!model || !told || !toldStatus) return;
+			if (!model || !told || !toldStatus || !toldLinked) return;
 			const after = fingerprints(model);
 			const ids = changedIds(told, after);
 			told = after;
@@ -824,6 +827,10 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			const keys = changedIds(toldStatus, status);
 			toldStatus = status;
 			if (keys.length) ctx.services.notify(OBLIGATIONS_SERVICE, keys.length > SIGNAL_LIMIT ? undefined : { ids: keys });
+			const accounts = linkedFingerprints(model);
+			const arrangements = changedIds(toldLinked, accounts);
+			toldLinked = accounts;
+			if (arrangements.length) ctx.services.notify(ACCOUNTS_SERVICE, arrangements.length > ARRANGEMENTS_LIMIT ? undefined : { ids: arrangements });
 		}, 0);
 		(telling as { unref?: () => void }).unref?.();
 	}
@@ -885,6 +892,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			if (ctx.capabilities.has("services.changes")) {
 				told = fingerprints(mm);
 				toldStatus = statusFingerprints(mm);
+				toldLinked = linkedFingerprints(mm);
 				mm.store.onWrite = () => tellLater(ctx);
 			}
 		},
@@ -909,6 +917,11 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			// Whether World's schedule occurrences are paid (docs/architecture.md, "The obligations service").
 			[OBLIGATIONS_SERVICE]: {
 				methods: { status: (params) => obligationStatus(m(), statusParams(params)) },
+				forget: () => {},
+			},
+			// The financial accounts linked to World's arrangements, with their balances (docs/architecture.md, "The accounts service").
+			[ACCOUNTS_SERVICE]: {
+				methods: { linked: (params) => linkedAccounts(m(), linkedParams(params)) },
 				forget: () => {},
 			},
 		},

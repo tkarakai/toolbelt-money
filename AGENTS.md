@@ -34,8 +34,9 @@ documents accurate when behavior or contracts change; write maintenance referenc
 - Receipts are links to the person's files where they are. Never copy, move, rename or change
   those files.
 - World is optional: Money uses its `subjects` service (src/world.ts) and keeps the names last seen,
-  so every screen works without it. Money provides `attributions` (src/attributions.ts), a public
-  contract documented in docs/architecture.md: additions are a new minor, changes a new major.
+  so every screen works without it. Money provides `attributions`, `obligations` and `accounts`
+  (src/attributions.ts, src/obligations.ts, src/accounts.ts), public contracts documented in
+  docs/architecture.md: additions are a new minor, changes a new major.
 - One person's data: no accounts or sharing. Tests and fixtures use fictional people and
   businesses, never the person's own data.
 - Run `bun run typecheck` and `bun test`. Check the UI in ToolBelt's plugin development mode with a

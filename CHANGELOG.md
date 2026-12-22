@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Balances for World.** Money offers World a new service, `accounts` (API 1.0.0): for an arrangement in World, the financial accounts linked to it (an account's Arrangement in World) with their balance and cleared balance, and where Money shows them. World's arrangement drawers show them once you allow World to use it in ToolBelt's Settings → Plugins → Services; it's separate from what was spent, so allowing one doesn't allow the other. A change to a linked account's balance shows in World within a moment.
 
 ## 0.3.0 — 2026-12-22
 - **Late after its days of grace.** When a World schedule gives a payment days before it is late, its monetary obligation is overdue only from that day, and its days overdue count from then. Until then its row reads "Late after Dec 16 · due Dec 1", nothing is red, and its drawer says "Late after Dec 16, 2026" with the contract's late fee. Schedules without days of grace read as before. The `obligations` service (API 1.1.0) answers each payment's `late` day, or null.

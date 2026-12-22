@@ -22,6 +22,7 @@ in one currency.
 | `src/world.ts` | World's `subjects` service as Money uses it: the catalog, names last seen, suggestions, arrangements in detail. |
 | `src/attributions.ts` | The `attributions` service Money provides: its params, answers and the fingerprints its change signals compare. |
 | `src/obligations.ts` | The `obligations` service Money provides: whether each schedule occurrence is paid, as a record facet status, and the fingerprints its change signals compare. |
+| `src/accounts.ts` | The `accounts` service Money provides: the financial accounts linked to World's arrangements with their balances, and the fingerprints its change signals compare. |
 | `src/schedules.ts` | World's commitment schedules and deposits read into occurrences for each chart: roles on a day, shares, segments, keys, the day a payment is late. |
 | `src/loans.ts` | A loan payment's parts (escrow, a month's interest, principal) in exact minor units, and what a schedule repays as World says it. |
 | `src/store.ts` | The SQLite database: records and their revisions (World's store), and World's names last seen. |
@@ -549,6 +550,45 @@ late day, settled day, currency, estimate and the row) with the one consumers la
 incurring on a new day are writes and are told; time passing alone isn't (overdue is derived).
 Hosts without `services.changes` get no signals.
 
+## The accounts service
+
+Money provides `accounts` (API 1.0.0, in `services.provides`; capability `services`, with
+`services.changes` for its signals): for World's arrangements, the financial accounts linked to
+each (an account's `arrangement`, its Arrangement in World) and their balances, for World's
+arrangement drawers. It is its own service, so the person allows reading balances apart from
+reading what was spent. It reads and keeps nothing for a caller (`forget` has nothing to delete)
+and answers every allowed caller alike. `src/accounts.ts` holds it; `services` in `src/plugin.ts`
+wires it.
+
+**`linked { arrangements }`**: 1 to 100 World arrangement ids (`ARRANGEMENTS_LIMIT`; non-empty
+text, at most 200 characters each); repeats are answered once. Answer: `{ items }`, one
+`{ arrangement, accounts }` per id in the order asked; an id no account is linked to answers an
+empty `accounts`. Each account, in Accounts' order (by chart, then kind, then name), archived
+ones included:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | The financial account's id. |
+| `name` | Its name (its ledger account's). |
+| `kind` | `checking`, `savings`, `credit`, `cash`, `loan` or `other`; a consumer shows kinds it doesn't know as accounts. |
+| `type` | Its ledger account's type: `asset` or `liability`. |
+| `chart` | Its chart of accounts' name. |
+| `currency`, `decimals` | Its chart's currency and that currency's minor unit's decimals: `balance` and `cleared` are in it. |
+| `balance` | Its balance as Accounts shows it (`balances`): the sum of its ledger account's postings, opening included, in minor units. What a liability owes reads below zero (a card owing $245.20 is `-24520`). |
+| `cleared` | The same for cleared postings only (the opening counts as cleared). |
+| `opened` | The day its opening balance was true (`YYYY-MM-DD`). |
+| `archived` | Whether the person archived it. |
+| `screen`, `select` | `"accounts"` and the account's id as text: `ctx.navigate(screen, { plugin: "money", select })` opens it in Money. |
+
+Params are checked as untrusted input: a bad one answers `invalid`.
+
+**Change signals.** Beside the other two comparisons, after a committed write Money compares a
+fingerprint of what `linked` answers for every arrangement an account is linked to with the one
+consumers last heard, and notifies `accounts` with `{ ids }` holding the arrangement ids that
+differ (one that lost its last account included), or no ids when more than 100 differ. Linking or
+unlinking an account, a journal entry on a linked account, clearing one of its postings, renaming
+or archiving it are writes and are told. Hosts without `services.changes` get no signals.
+
 ## Screens
 
 Each page has a search box and filters (the SDK's view: their events never reach `onEvent`), a
@@ -733,7 +773,9 @@ where they open, refused params, `forget`) and its change signals (the ids a com
 touched, nothing for an unrelated change or without `services.changes`), the obligations service
 (an expected flow open with its predicted amount, partly paid open, settled succeeded with its
 day, void canceled, a schedule World stopped canceled, unknown keys left out, refused params) and
-its signals (the keys a settlement, a void and World's change touched), the map's effects, the
+its signals (the keys a settlement, a void and World's change touched), the accounts service (an
+arrangement's linked accounts with their balances, none for an id nothing is linked to, refused
+params) and its signals (linking, a new entry and unlinking name the arrangement), the map's effects, the
 vocabularies and the sandbox sample (in US dollars whatever the person's currency; the mortgage
 with a World that answers it, and without).
 `scripts/verify-package.ts` runs the built archive as ToolBelt does, adds an account and a
