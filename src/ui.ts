@@ -443,7 +443,7 @@ function settlesCard(n: Names, s: Seen, ctx: Context, facts: ReturnType<typeof f
 		// The suggestion's Settle it is the section's main action, filled and named; a loan payment's
 		// Settle and split is named beside it; the plain Settle stays an icon. Alone, Settle is named
 		// too, or its check mark reads as a status.
-		actions: hit ? [ui.action("settle-suggested", undefined, { primary: true, showLabel: true }), ...(plan ? [ui.action("settle-split", undefined, { showLabel: true })] : []), ui.action("settle-transaction")] : [ui.action("settle-transaction", undefined, { showLabel: true })],
+		actions: hit ? [ui.action("settle-suggested", undefined, { primary: true, showLabel: true }), ...(plan ? [ui.action("settle-and-split", undefined, { showLabel: true })] : []), ui.action("settle-transaction")] : [ui.action("settle-transaction", undefined, { showLabel: true })],
 		children: o
 			? [
 					{ type: "text", text: typed.text([`${L.suggested} ${n.m.obligationTitle(o)}${o.context !== null ? ` (${n.w.name(o.context, o.contextName)})` : ""}: `, amount(n.m.outstanding(o), n.cur(o.chart)), ` ${L.due.toLowerCase()} `, nearDay(o.due, n.today), "."]) },
@@ -1075,10 +1075,11 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 			title: {
 				text: periodTitle(m.obligationTitle(o), occurrenceDate(o), n.today),
 				// Which way and how soon first: on a phone the Due column gives way, and this line stays.
-				sub: dotted([DIRECTION_LABELS[direction], ...(owed ? [grace ? graceWords(o.due, grace, n.today) : dueWords(o.due, n.today)] : []), ...(owed && o.autopay ? [L.autopay] : []), ...(o.context !== null ? [n.w.name(o.context, o.contextName)] : []), ...(n.charts.size > 1 ? [chartName(n, o.chart)] : [])]),
+				// Within its days of grace the two days come first: a phone shows about thirty characters of this line.
+				sub: dotted([...(grace ? [graceWords(o.due, grace, n.today)] : []), DIRECTION_LABELS[direction], ...(owed && !grace ? [dueWords(o.due, n.today)] : []), ...(owed && o.autopay ? [L.autopay] : []), ...(o.context !== null ? [n.w.name(o.context, o.contextName)] : []), ...(n.charts.size > 1 ? [chartName(n, o.chart)] : [])]),
 				icon: direction === "receivable" ? "arrow-down-left" : "arrow-up-right",
 				...(o.void && { tone: "muted" as const }),
-				...(o.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }),
+				...titleMarks(o.estimate, owed && o.autopay),
 			},
 			due: { text: nearDay(o.due, n.today), ...(status === "overdue" && { tone: "danger" as const }) },
 			amount: amount(o.amount, code),
@@ -1101,6 +1102,8 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 					...(adjustments.length ? [{ label: N.Adjustments, value: signed(adjustments.reduce((t, a) => t + a.amount, 0), code) }] : []),
 				],
 			},
+			// What its schedule says about paying it, before what was paid: paid automatically, late after which day.
+			...(fromWorld ? [fromWorld] : []),
 			{
 				type: "card",
 				title: N.Settlements,
@@ -1133,7 +1136,6 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 					: [{ type: "list", id: "adjustments", of: "adjustments", items: adjustments.map((a) => ({ id: String(a.id), title: a.reason.split("\n")[0] || (a.amount < 0 ? "Credit" : "Fee"), subtitle: nearDay(a.date, n.today), meta: signed(a.amount, code), icon: a.amount < 0 ? "minus" : "plus", actions: ui.itemActions("adjustments") })) }],
 			},
 			documentsCard(m, m.documentsOf({ obligation: o.id }), N.Documents, "documents", "add-document", "Link the invoice where it is: Money never copies it."),
-			...(fromWorld ? [fromWorld] : []),
 			...history(ctx, o.id, o.created),
 		],
 	});
@@ -1222,7 +1224,7 @@ function expectedRow(n: Names, e: Expected): Row {
 				text: periodTitle(expectedTitle(n, e), e.date, n.today),
 				sub: [DIRECTION_LABELS[e.direction], dueWords(e.date, n.today), ...(e.autopay ? [L.autopay] : []), arrangement, ...(n.charts.size > 1 ? [chartName(n, e.chart)] : [])].join(" · "),
 				icon: e.direction === "receivable" ? "arrow-down-left" : "arrow-up-right",
-				...(e.estimate && { marks: [{ icon: "circle-dashed", tooltip: L.estimateHint }] }),
+				...titleMarks(e.estimate, e.autopay),
 			},
 			due: nearDay(e.date, n.today),
 			amount: value ?? muted("—"),
@@ -1247,6 +1249,11 @@ function expectedRow(n: Names, e: Expected): Row {
 const dotted = (parts: (string | TypedValue)[]): string | TypedValue => (parts.every((x) => typeof x === "string") ? parts.join(" · ") : typed.text(parts.flatMap((x, i) => (i ? [" · ", x] : [x]))));
 /** "Due Dec 1 · late after Dec 16": due, and not late until its grace days run out. */
 const graceWords = (due: string, until: string, today: string): TypedValue => typed.text([`${L.due} `, nearDay(due, today), ` · ${L.lateAfter} `, nearDay(until, today)]);
+/** The marks beside an obligation's or an expected flow's title: an estimate's dashed circle, and a bolt for one paid automatically (a narrow row cuts the words under it short). */
+const titleMarks = (estimate: boolean | undefined, autopay: boolean | undefined) => {
+	const marks = [...(estimate ? [{ icon: "circle-dashed", tooltip: L.estimateHint }] : []), ...(autopay ? [{ icon: "zap", tooltip: L.autopay }] : [])];
+	return marks.length ? { marks } : {};
+};
 const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
 
 /**

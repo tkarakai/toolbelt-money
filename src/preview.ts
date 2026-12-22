@@ -97,7 +97,7 @@ function summarize(env: PreviewEnv, name: string, payload: Record<string, unknow
 			const amount = Math.min(m.outstanding(hit.obligation), m.capacity(seen.entry.id, hit.posting.key));
 			return settling(env, hit.obligation, seen.entry, hit.posting.key, amount);
 		}
-		case "settle-split": {
+		case "settle-and-split": {
 			const seen = env.seen(payload.rowId);
 			const hit = m.suggestSettlement(seen.entry);
 			if (!hit) throw new InvalidInput(`Nothing open looks like what it pays: choose the ${N.obligation} with Settle.`);

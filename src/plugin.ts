@@ -63,7 +63,7 @@ type SettlementRevert = { unsettle?: number; settle?: { obligation: number; entr
  */
 type SplitSide = { postings: Posting[]; portions: Record<string, Portion[]> };
 /** The actions whose records are settlements made or removed (`SettlementRevert`). */
-const SETTLEMENT_ACTIONS = new Set(["save-settle-entry", "settle-suggested", "settle-split", "save-settle-obligation", "remove-settlement"]);
+const SETTLEMENT_ACTIONS = new Set(["save-settle-entry", "settle-suggested", "settle-and-split", "save-settle-obligation", "remove-settlement"]);
 
 /** Whether two attributions say the same, whatever order their keys were written in. */
 const samePortions = (a: Portion[], b: Portion[]) => {
@@ -1114,7 +1114,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					ctx.invalidate();
 					return;
 				}
-				case "settle-split": {
+				case "settle-and-split": {
 					// Settle it, and the loan payment divided into interest, principal and escrow: one change.
 					const seen = seenOf(payload?.rowId, view);
 					const hit = m().suggestSettlement(seen.entry);

@@ -244,7 +244,7 @@ export const L = {
 	splitMemo: { interest: "Interest", principal: "Principal", escrow: "Escrow" },
 	/** What a schedule says about paying it (World's subjects 1.8). */
 	autopay: "Paid automatically",
-	autopayHint: "Nothing is settled on its own: you still confirm the payment.",
+	autopayHint: "You still confirm the payment here.",
 	lateAfter: "late after",
 	lateFee: "Late fee",
 	/** An agent's approval: the verb that heads a settlement, what it adds, and the verb that removes one. */

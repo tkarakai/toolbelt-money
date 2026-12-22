@@ -338,7 +338,7 @@ settlement set carries `attribution` (the portions before and after), refused on
 it since. A revert records the opposite, so it reverts too. Reverting doesn't undo a suggestion's
 match: Settle it offers it again.
 
-**Settle and split** (`planSplit`, `settle-split`). A loan payment is interest, principal and often
+**Settle and split** (`planSplit`, `settle-and-split`). A loan payment is interest, principal and often
 escrow in one amount. When a transaction's suggested settlement is for an obligation whose World
 schedule repays a loan (`repays`, read from World's last answer by `repaymentOn` in `src/loans.ts`),
 the arrangement has a borrowing interest rate on the due day, and a financial account of kind Loan
@@ -610,9 +610,10 @@ the `counterparty` form, its ten newest journal entries and its monetary obligat
 
 **Monetary obligations** (`screen:obligations`): one table, `obligations`, so it fills the screen
 and keeps what's owed in view on a phone. Monetary obligation (counterparty · reference, with
-direction, how soon ("In 5 days", "Due today", "3 days overdue"; within its days of grace "Due
-Dec 1 · late after Dec 16", and not red), "Paid automatically" when its schedule says so, context
-and, with several charts, chart under it), Due (red when overdue), Amount, Outstanding and Status (Open, Partly settled,
+direction, how soon ("In 5 days", "Due today", "3 days overdue"), "Paid automatically" when its
+schedule says so (and a bolt beside the title, which a narrow row keeps), context and, with several
+charts, chart under it; within its days of grace the line starts "Due Dec 1 · late after Dec 16",
+before the direction, so a phone shows both days, and nothing is red), Due (red when overdue), Amount, Outstanding and Status (Open, Partly settled,
 Settled, Overdue in red, Void; an estimate's dashed mark), grouped by urgency (Overdue, Next 7
 days, Later), soonest due first; a group's outstanding is in its header only when its rows all go
 one way (money owed to the person and money they owe are never added). After Later comes **Expected
@@ -634,11 +635,11 @@ summary gives what's receivable and payable and the expected flows' money in and
 currency. Row actions: Settle with a journal entry (S), Void or Restore (revertible),
 Delete. New (N): Direction, Chart of accounts, Counterparty (free form), Reference, Amount, Due,
 Context, Notes. The drawer: the `obligation` form, Outstanding, Settlements and Adjustments in
-figures, **Settlements** (Settle with a journal entry: pick an entry's Posting and an amount; each
-Remove and Open), **Adjustments** (Add adjustment: signed amount, day, reason; each Remove),
-**Documents** and, for one whose schedule says it is paid automatically or gives days of grace,
-**From World** (the schedule, "Paid automatically", "Late after Dec 16, 2026" with the late fee).
-Within its days of grace Outstanding's hint reads "Late after Dec 16, 2026" and nothing is red; it
+figures, then, for one whose schedule says it is paid automatically or gives days of grace,
+**From World** (the schedule, "Paid automatically", "Late after Dec 16, 2026" with the late fee),
+**Settlements** (Settle with a journal entry: pick an entry's Posting and an amount; each
+Remove and Open), **Adjustments** (Add adjustment: signed amount, day, reason; each Remove) and
+**Documents**. Within its days of grace Outstanding's hint reads "Late after Dec 16, 2026" and nothing is red; it
 sits with what is due in the next 7 days.
 
 **Settings** (`screen:settings`, `role: "settings"`): the **Charts of accounts** card (table
@@ -678,7 +679,7 @@ label. Agents set money fields as "1234.50 USD", in the chart's currency. Splits
 settlements, adjustments and documents are lists (`agent.lists`): agents run an item's action with
 row and item. Deletes and removals are `destructive` and always ask (removing a portion, which
 merges it into another, is `write`); Settle it (`settle-suggested`, a transaction's drawer while
-`suggested`) and Settle and split (`settle-split`, while `splittable`) are `write`; an obligation's
+`suggested`) and Settle and split (`settle-and-split`, while `splittable`) are `write`; an obligation's
 facts say `autopay` and `grace` (due, not late yet); Upcoming's rows have no actions; Open and Show in Finder are `external`. Following links
 between screens (`open-transaction`, `open-obligation`) is the person's only.
 
