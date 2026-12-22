@@ -8,8 +8,9 @@
 // for the person, amounts and dates in them written by the person's preferences.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { checkDate, checkNotes, currency, DEFAULT_CURRENCY, DEFAULT_PREFERENCES, dateText, listWords, MAX_AMOUNT, moneyText, tidyName, todayIn, type Currency, type Preferences } from "./amounts";
+import { addDays, checkDate, checkNotes, currency, daysBetween, DEFAULT_CURRENCY, DEFAULT_PREFERENCES, dateText, listWords, MAX_AMOUNT, moneyText, tidyName, todayIn, type Currency, type Preferences } from "./amounts";
 import { ACCOUNT_KIND_LABELS, L, LEDGER_TYPE_LABELS, N, SYSTEM_LEDGER_NAMES } from "./labels";
+import { splitPayment, type PaymentParts } from "./loans";
 import type { Occurrence } from "./schedules";
 import { Invalid, type Current, type Store } from "./store";
 
@@ -83,6 +84,8 @@ export const DEFAULT_BUSINESS_CATEGORIES: { type: "income" | "expense"; name: st
 ];
 /** The words a refusal of money between two currencies starts with. */
 export const BETWEEN_CURRENCIES = "Moving money between currencies comes later";
+/** The expense ledger account a loan payment's interest goes to, when a chart has one by this name. */
+export const FEES_AND_INTEREST = "Fees & interest";
 /** The person's chart, made once: its name and the reporting entity's name without World. */
 export const PERSONAL_CHART = { name: "Personal", entityName: "Me" };
 
@@ -164,9 +167,23 @@ export type Party = { kind: "entity" } | { kind: "counterparty"; id: number };
  * reporting entity; when it is due; the original amount; an optional context in World;
  * `occurrence`, the key of the schedule occurrence it was incurred from (`world:<term>:<date>`);
  * `estimate`, set while its amount is a variable schedule's estimate (until the person changes
- * the amount). Outstanding and status are derived, never kept.
+ * the amount). From its schedule, when World says so (`ScheduleTerms`): `late`, the first day it is
+ * late (overdue only from then; without it, from the day after it's due), `autopay` and `lateFee`.
+ * Outstanding and status are derived, never kept.
  */
-export type ObligationState = { chart: number; creditor: Party; debtor: Party; reference: string; due: string; amount: number; context: string | null; contextName: string; notes: string; void: boolean; occurrence: string | null; estimate?: boolean };
+export type ObligationState = { chart: number; creditor: Party; debtor: Party; reference: string; due: string; amount: number; context: string | null; contextName: string; notes: string; void: boolean; occurrence: string | null; estimate?: boolean } & ScheduleTerms;
+/**
+ * What a World schedule says about paying one of its occurrences (subjects 1.8), kept on the
+ * expected flow and on the obligation it becomes; each is left out when World doesn't say it.
+ */
+export type ScheduleTerms = {
+	/** The first day it is late: the day after its grace days ran out (`due + graceDays + 1`). */
+	late?: string;
+	/** It is paid automatically: the person still confirms its settlement. */
+	autopay?: boolean;
+	/** The late fee in the contract's words. */
+	lateFee?: string;
+};
 export type Obligation = Current<ObligationState>;
 export const OBLIGATION = "obligation";
 /** A settlement: part of an obligation paid by a cash posting (an entry's posting on a financial account). */
@@ -204,7 +221,7 @@ export type ExpectedState = {
 	subjectName: string;
 	obligation: number | null;
 	void: boolean;
-};
+} & ScheduleTerms;
 export type Expected = Current<ExpectedState>;
 export const EXPECTED = "expected";
 /** How many days ahead expected flows reach. */
@@ -214,6 +231,36 @@ export const MATCH_DAYS = 20;
 /** …and its amount within this part of what's outstanding (a variable schedule's estimate: `MATCH_ESTIMATE`). */
 export const MATCH_TOLERANCE = 0.1;
 export const MATCH_ESTIMATE = 0.3;
+
+/** The first day an obligation or an expected flow is late: its schedule's, else the day after it's due. */
+export const lateFrom = (x: { late?: string; due?: string; date?: string }) => x.late ?? addDays(x.due ?? x.date ?? "", 1);
+/**
+ * The last day before it is late, while it is due and in its grace days ("Due Dec 1 · late after
+ * Dec 16"): undefined before or on its due day, once it is late, and without grace days.
+ */
+export const graceUntil = (x: { late?: string; due: string }, today: string) => (x.late !== undefined && today > x.due && today < x.late ? addDays(x.late, -1) : undefined);
+
+/** One part of a loan payment as "Settle and split" books it: how much, to which ledger account. */
+export type SplitPart = { kind: keyof PaymentParts; ledger: number; amount: number };
+/**
+ * What "Settle and split" would do to a journal entry that pays a loan (`Money.planSplit`): its
+ * payment divided into parts (those that aren't zero, in the order interest, principal, escrow),
+ * and the entry's other postings before and after.
+ */
+export type SplitPlan = {
+	entry: number;
+	/** The cash posting the payment is: it stays as it is. */
+	posting: number;
+	/** The loan's financial account: principal goes to it. */
+	loan: Account;
+	/** What was owed on the loan before the payment, and the yearly rate interest is worked out at. */
+	owed: number;
+	rate: string;
+	parts: SplitPart[];
+	/** The entry's postings as they would be, and its next posting key. */
+	postings: Posting[];
+	next: number;
+};
 
 
 // ── paths ───────────────────────────────────────────────────────────────
@@ -1476,6 +1523,12 @@ export class Money {
 		checkNotes(f.notes);
 		if (f.occurrence !== null && (typeof f.occurrence !== "string" || !f.occurrence || f.occurrence.length > 200)) throw new Invalid("An occurrence key is text of at most 200 characters.");
 		if (f.estimate !== undefined && typeof f.estimate !== "boolean") throw new Invalid("An estimate is true or false.");
+		if (f.late !== undefined) {
+			f.late = checkDate(f.late, "Late");
+			if (f.late <= f.due) throw new Invalid("It is late only after it's due.");
+		}
+		if (f.autopay !== undefined && typeof f.autopay !== "boolean") throw new Invalid("Paid automatically is true or false.");
+		if (f.lateFee !== undefined && (typeof f.lateFee !== "string" || f.lateFee.length > 200)) throw new Invalid("A late fee is text of at most 200 characters.");
 	}
 
 	addObligation(f: Pick<ObligationState, "chart" | "creditor" | "debtor" | "due" | "amount"> & Partial<ObligationState>): Obligation {
@@ -1491,6 +1544,11 @@ export class Money {
 		const next: ObligationState = { ...stateOf(before), ...patch };
 		// The person's amount replaces a variable schedule's estimate.
 		if (before.estimate && patch.amount !== undefined && patch.amount !== before.amount) next.estimate = false;
+		// A new due day keeps its grace days: the day it is late moves with it.
+		if (before.late !== undefined && patch.late === undefined && patch.due !== undefined) {
+			const due = checkDate(patch.due, "Due");
+			next.late = addDays(due, daysBetween(before.due, before.late));
+		}
 		this.checkObligation(next);
 		const settled = this.settledOf(id);
 		if (settled && (next.chart !== before.chart || this.direction(next) !== this.direction(before))) throw new Invalid(`It has ${N.settlements}: its ${N.chart} and direction stay.`);
@@ -1548,12 +1606,15 @@ export class Money {
 		return o.amount + this.adjustedOf(o.id) - this.settledOf(o.id);
 	}
 
-	/** An obligation's status, derived: void; paid when nothing is outstanding; overdue past its due date; partly paid; open. */
+	/**
+	 * An obligation's status, derived: void; paid when nothing is outstanding; overdue from the day
+	 * it is late (the day after it's due, or after its schedule's grace days: `lateFrom`); partly paid; open.
+	 */
 	status(o: Obligation): ObligationStatus {
 		if (o.void) return "void";
 		const outstanding = this.outstanding(o);
 		if (outstanding <= 0) return "paid";
-		if (o.due < this.today()) return "overdue";
+		if (lateFrom(o) <= this.today()) return "overdue";
 		return this.settledOf(o.id) > 0 ? "partly" : "open";
 	}
 
@@ -1670,8 +1731,9 @@ export class Money {
 	 * occurrence World's answer gives from each chart's books start to the horizon). Idempotent: run
 	 * it again on the same answer and nothing changes.
 	 *
-	 * - An occurrence not kept yet is added; one kept and not incurred takes World's date, amount and
-	 *   parties now (a new revision only when something changed).
+	 * - An occurrence not kept yet is added; one kept and not incurred takes World's date, amount,
+	 *   parties and what its schedule says about paying it (`ScheduleTerms`) now (a new revision only
+	 *   when something changed).
 	 * - Once its date has come (today or earlier), it is incurred: a monetary obligation is added with
 	 *   its key, between the chart's entity and the counterparty linked to the first thing in the
 	 *   other role (`counterpartyFor`), the arrangement as its context. A variable amount uses its
@@ -1708,6 +1770,10 @@ export class Money {
 					subjectName: o.subject?.name.slice(0, 200) ?? "",
 					obligation: null,
 					void: false,
+					// What World no longer says goes: an undefined key leaves the state.
+					late: o.late !== null && o.late > o.date ? o.late : undefined,
+					autopay: o.autopay || undefined,
+					lateFee: o.lateFee.slice(0, 200) || undefined,
 				};
 				if (o.date <= today && o.amount !== null && o.amount <= MAX_AMOUNT && state.parties.length) {
 					const party: Party = { kind: "counterparty", id: this.counterpartyFor(state.parties[0]).id };
@@ -1724,6 +1790,9 @@ export class Money {
 						notes: [L.fromSchedule(state.arrangementName, state.termName), names.length > 1 ? L.together(names, o.direction) : ""].filter(Boolean).join(" "),
 						occurrence: o.key,
 						...(o.estimate && { estimate: true }),
+						...(state.late !== undefined && { late: state.late }),
+						...(state.autopay && { autopay: true }),
+						...(state.lateFee && { lateFee: state.lateFee }),
 					});
 					state.obligation = ob.id;
 					out.incurred.push(ob);
@@ -1787,6 +1856,92 @@ export class Money {
 	private settledThrough(counterparty: number, ledger: number): boolean {
 		const theirs = new Set(this.obligationsWith(counterparty).map((o) => o.id));
 		return this.store.all<SettlementState>(SETTLEMENT).some((s) => theirs.has(s.obligation) && this.entry(s.entry)?.postings.find((p) => p.key === s.posting)?.ledger === ledger);
+	}
+
+	/** A financial account's balance before an entry: every posting on it of the entries before it (by day, then when added), its opening too. */
+	balanceBefore(account: Account, e: Entry): number {
+		let balance = 0;
+		for (const x of this.store.all<EntryState>(ENTRY)) {
+			if (x.id === e.id || x.date > e.date || (x.date === e.date && x.id > e.id && x.opening === null)) continue;
+			for (const p of x.postings) if (p.ledger === account.ledger) balance += p.amount;
+		}
+		return balance;
+	}
+
+	/** A chart's expense ledger account by its own name, such as Fees & interest; undefined when the chart has none. */
+	private expenseNamed(chart: number, name: string): Ledger | undefined {
+		return this.categories(chart).find((l) => l.type === "expense" && l.name.toLowerCase() === name.toLowerCase());
+	}
+
+	/**
+	 * What "Settle and split" would do to entry `e`, whose cash posting `key` pays obligation `o` of a
+	 * World schedule that repays a loan (`terms`: the arrangement, the yearly rate on the due day and
+	 * the schedule's escrow, from loans.ts `repaymentOn`). It reads the books and changes nothing.
+	 *
+	 * Offered for a payable (the chart's entity is the borrower), paid by a simple entry (one
+	 * financial account and one other ledger account), when a financial account of kind Loan in the
+	 * obligation's chart is linked to that arrangement and isn't archived. The payment's parts are
+	 * `splitPayment`'s, on what the loan account owed before the entry:
+	 *
+	 * - escrow goes to an asset financial account linked to the same arrangement (an escrow account
+	 *   the person keeps), else stays on the entry's ledger account (Uncategorized expenses without one);
+	 * - interest goes to the entry's ledger account when it is an expense one that escrow doesn't
+	 *   take, else to Fees & interest when the chart has it, else to Uncategorized expenses;
+	 * - principal, the rest, goes to the loan's financial account: a transfer that lowers what's owed.
+	 *
+	 * The entry's other posting keeps its key (and so its attribution) for the part that stays on its
+	 * ledger account, else for interest, else for escrow. Undefined when it isn't offered, or when it
+	 * would leave the entry as it is.
+	 */
+	planSplit(e: Entry, key: number, o: Obligation, terms: { arrangement: string; rate: string; escrow: number | null }): SplitPlan | undefined {
+		const byLedger = this.accountsByLedger();
+		if (o.void || this.direction(o) !== "payable" || this.shape(e, byLedger) !== "simple") return undefined;
+		const cash = e.postings.find((p) => p.key === key);
+		const other = e.postings.find((p) => p.key !== key);
+		const from = cash && byLedger.get(cash.ledger);
+		if (!cash || !other || !from || from.chart !== o.chart || cash.amount >= 0) return undefined;
+		// An attribution the person divided is theirs: the entry is split by hand from there.
+		if (this.portions(e.id, other.key).length > 1) return undefined;
+		const tied = [...byLedger.values()].filter((a) => a.chart === o.chart && a.arrangement === terms.arrangement && !a.archived && a.id !== from.id);
+		// An account takes no posting before the day it opened.
+		const linked = tied.filter((a) => a.opened <= e.date);
+		const loan = linked.find((a) => a.kind === "loan");
+		if (!loan) return undefined;
+		const owed = Math.max(0, -this.balanceBefore(loan, e));
+		const parts = splitPayment({ payment: -cash.amount, owed, rate: terms.rate, escrow: terms.escrow });
+		if (!parts) return undefined;
+		const current = this.ledger(other.ledger);
+		const category = current && this.isCategory(current) ? current : undefined;
+		const uncategorized = this.systemLedger(o.chart, "uncategorized-expense");
+		const escrowAccount = linked.find((a) => a.kind !== "loan" && accountKind(a.kind).type === "asset");
+		const escrowTo = escrowAccount?.ledger ?? category?.id ?? uncategorized.id;
+		const interestTo = category?.type === "expense" && (parts.escrow === 0 || escrowTo !== category.id) ? category.id : (this.expenseNamed(o.chart, FEES_AND_INTEREST)?.id ?? uncategorized.id);
+		const list: SplitPart[] = [
+			{ kind: "interest" as const, ledger: interestTo, amount: parts.interest },
+			{ kind: "principal" as const, ledger: loan.ledger, amount: parts.principal },
+			{ kind: "escrow" as const, ledger: escrowTo, amount: parts.escrow },
+		].filter((x) => x.amount > 0);
+		// The other posting's key goes on with the part that stays on its ledger account, else with interest, else escrow.
+		const keeps = list.find((x) => x.ledger === other.ledger && x.kind !== "principal") ?? list.find((x) => x.kind === "interest") ?? list.find((x) => x.kind === "escrow" && !byLedger.has(x.ledger));
+		let next = e.next;
+		const postings: Posting[] = [cash, ...list.map((x) => (x === keeps ? { ...other, ledger: x.ledger, amount: x.amount, memo: other.memo || L.splitMemo[x.kind] } : { key: next++, ledger: x.ledger, amount: x.amount, memo: L.splitMemo[x.kind], cleared: false }))];
+		if (postings.length === 2 && postings[1].ledger === other.ledger) return undefined;
+		return { entry: e.id, posting: key, loan, owed, rate: terms.rate, parts: list, postings, next };
+	}
+
+	/**
+	 * The postings of a split plan its settlement would attribute to the obligation's arrangement: its
+	 * income and expense ones nobody has attributed yet (a new posting, or the kept one while wholly
+	 * unclassified). None for an obligation without a context.
+	 */
+	splitToAttribute(e: Entry, plan: SplitPlan, o: Obligation): Posting[] {
+		if (o.context === null) return [];
+		return plan.postings.filter((p) => {
+			if (p.key === plan.posting || !isCategoryType(this.ledger(p.ledger)?.type)) return false;
+			if (p.key >= e.next) return true;
+			const portions = this.portions(e.id, p.key);
+			return portions.length === 1 && portions[0].unclassified;
+		});
 	}
 
 	/** The posting a settlement of `o` would attribute (`attributeToObligation`), if any; changes nothing. */

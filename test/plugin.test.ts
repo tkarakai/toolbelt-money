@@ -1349,6 +1349,361 @@ test("attributions: a committed change tells consumers which subjects and contex
 	expect(host.serviceNotifies).toEqual([]);
 });
 
+// ── What a schedule says about paying it, deposits and loan payments (World 1.8) ──
+
+/** The Maple Street mortgage as World 1.8 answers it: Me the borrower, paying the servicer; the payment repays the loan, with escrow, automatically, late after 20 days. */
+const MORTGAGE_THINGS: Subject[] = [
+	{ id: "60", type: "thing", name: "Cedar Bank" },
+	{ id: "61", type: "thing", name: "Cedar Home Servicing" },
+	{ id: "62", type: "thing", name: "12 Maple Street" },
+	{ id: "70", type: "arrangement", name: "Maple Street mortgage", about: ["62"] },
+];
+const inRole = (role: string, roleLabel: string, things: string[]) => ({ role, roleLabel, things });
+const mortgageRole = (id: string, name: string, participation: string, things: string[]) => ({ id, name, participation, shares: false, owns: false, things, assignments: things.map((thing, i) => ({ id: `${id}${i}`, thing, thingLabel: [...WORLD, ...MORTGAGE_THINGS].find((t) => t.id === thing)!.name, from: "", to: "", share: null })) });
+const paymentFields = (more: Record<string, unknown> = {}) => ({ debtor: inRole("2", "Borrower", ["1"]), creditor: inRole("3", "Servicer", ["61"]), variable: false, amount: 215_000, estimate: null, currency: "USD", recurrence: { freq: "monthly", interval: 1 }, due: "2018-10-01", autopay: true, graceDays: 20, lateFee: "5% of the payment", repays: { term: "201", name: "Loan" }, escrow: 45_000, ...more });
+const mortgageDetail = (more: Record<string, unknown> = {}, extra: unknown[] = []) => ({
+	id: "70",
+	name: "Maple Street mortgage",
+	label: "Maple Street mortgage",
+	kind: "8",
+	kindLabel: "Loan",
+	starts: "2018-09-01",
+	renews: "",
+	ends: "",
+	ended: false,
+	screen: "arrangements",
+	roles: [mortgageRole("1", "Lender", "participant", ["60"]), mortgageRole("2", "Borrower", "participant", ["1"]), mortgageRole("3", "Servicer", "participant", ["61"]), mortgageRole("4", "Secured by", "subject", ["62"])],
+	terms: [
+		{ id: "200", type: "commitment-schedule", typeLabel: "Commitment schedule", name: "Payment", notes: "", reads: "", timeline: [{ from: "", until: "", fields: paymentFields(more) }] },
+		{ id: "201", type: "loan", typeLabel: "Loan", name: "Loan", notes: "", reads: "", timeline: [{ from: "", until: "", fields: { lender: inRole("1", "Lender", ["60"]), borrower: inRole("2", "Borrower", ["1"]), principal: 32_000_000, currency: "USD", disbursed: "2018-09-01", months: 300, repayment: "amortizing", balloon: null } }] },
+		{ id: "202", type: "interest-rate", typeLabel: "Interest rate", name: "Interest", notes: "", reads: "", timeline: [{ from: "", until: "", fields: { debtor: inRole("2", "Borrower", ["1"]), creditor: inRole("1", "Lender", ["60"]), on: "borrowing", rate: "6.25", rateType: "fixed", index: "", quoted: "apr", compounding: "monthly", currency: "USD", balanceFrom: null, balanceTo: null } }] },
+		...extra,
+	],
+});
+
+/** The books with the mortgage's loan account, linked to its arrangement in World. */
+const borrower = (m: Money) => {
+	books(m);
+	m.addAccount({ name: "Maple Street mortgage", kind: "loan", opening: -23_099_680, opened: "2026-11-01", arrangement: "70", arrangementName: "Maple Street mortgage" });
+};
+/** December's mortgage payment, from checking to the servicer, booked to Home: Rent or mortgage. */
+async function payMortgage(amount = "-2150") {
+	await event(T, "new-transaction", {});
+	await draft(T, "transaction-draft", "counterparty", "Cedar Home Servicing");
+	await draft(T, "transaction-draft", "amount", amount);
+	await draft(T, "transaction-draft", "date", "2026-12-01");
+	await draft(T, "transaction-draft", "category", withMoney((m) => String(m.categoryNamed("Home: Rent or mortgage")!.id)));
+	expect((await event(T, "save-transaction", { dialog: "transaction-new" })).error).toBeUndefined();
+}
+const mortgagePayment = () => row(T, "Cedar Home Servicing");
+const listOf = (pane: any[], title: string) => card(pane, title).children.find((n: any) => n.type === "list").items;
+
+test("a schedule's grace days and autopay: due and not late on the row, Paid automatically, the drawer's From World, the service's late day", async () => {
+	subjects = [...WORLD, ...MORTGAGE_THINGS];
+	details = [mortgageDetail()];
+	await start(books);
+	await host!.idle();
+	// Dec 19, late after 20 days: November's is late since Nov 22, December's is due and has until Dec 21.
+	expect(owed().map(plain)).toEqual([
+		{ title: "Cedar Home Servicing · Payment, Nov 2026", due: "Nov 1", amount: "$2,150.00", outstanding: "$2,150.00", status: "Overdue" },
+		{ title: "Cedar Home Servicing · Payment, Dec 2026", due: "Dec 1", amount: "$2,150.00", outstanding: "$2,150.00", status: "Open" },
+	]);
+	expect(owed().map((r: any) => sub(r.cells.title))).toEqual(["Payable · 48 days overdue · Paid automatically · Maple Street mortgage", "Payable · Due Dec 1 · late after Dec 21 · Paid automatically · Maple Street mortgage"]);
+	const [nov, dec] = owed();
+	// Not red: neither its due day nor what is outstanding.
+	expect([nov.cells.due.tone, nov.cells.outstanding.tone]).toEqual(["danger", "danger"]);
+	expect([dec.cells.due.tone, dec.cells.outstanding.tone]).toEqual([undefined, undefined]);
+	expect(dec.group[0]).toMatchObject({ id: "soon" });
+	expect(nov.facts).toEqual({ scheduled: true, autopay: true });
+	expect(dec.facts).toEqual({ scheduled: true, autopay: true, grace: true });
+	// Its dates are typed: the person's date format writes them.
+	expect(walk(host!.tree(O)).find((n) => n.type === "table").rows[1].cells.title.sub).toEqual({ typed: "text", parts: ["Payable · Due ", { typed: "date", date: "2026-12-01", style: "day" }, " · late after ", { typed: "date", date: "2026-12-21", style: "day" }, " · Paid automatically · Maple Street mortgage"] });
+	// The drawer says what is outstanding until when, and what World's schedule says about paying it.
+	expect(dec.pane.find((n: any) => n.type === "stats").items[0]).toEqual({ label: "Outstanding", value: "$2,150.00", hint: "Late after Dec 21, 2026" });
+	expect(nov.pane.find((n: any) => n.type === "stats").items[0]).toMatchObject({ hint: "48 days overdue", tone: "danger" });
+	expect(listOf(dec.pane, "From World")).toEqual([
+		{ id: "term", title: "Payment · Maple Street mortgage", subtitle: "Commitment schedule", icon: "repeat" },
+		{ id: "autopay", title: "Paid automatically", subtitle: "Nothing is settled on its own: you still confirm the payment.", icon: "zap" },
+		{ id: "late", title: "Late after Dec 21, 2026", subtitle: "Late fee: 5% of the payment", icon: "alarm-clock" },
+	]);
+	// An expected flow says the same, under its title and in its drawer.
+	const jan = upcoming()!.rows[0];
+	expect(sub(jan.cells.title)).toBe("Payable · In 13 days · Paid automatically · Maple Street mortgage");
+	expect(jan.facts).toEqual({ expected: true, autopay: true });
+	expect(listOf(jan.pane, "From World").map((i: any) => [i.title, i.subtitle])).toEqual([
+		["Payment · Maple Street mortgage", "Commitment schedule"],
+		["Cedar Home Servicing", "Receives"],
+		["12 Maple Street", "Subject"],
+		["Paid automatically", "Nothing is settled on its own: you still confirm the payment."],
+		["Late after Jan 21, 2027", "Late fee: 5% of the payment"],
+	]);
+	// Nothing settled itself.
+	expect(withMoney((m) => m.store.all("settlement"))).toEqual([]);
+	// The service (1.1.0) answers the day each is late from.
+	expect((await status(["world:200:2026-11-01", "world:200:2026-12-01", "world:200:2027-01-01"])).map((i) => [i.due, i.late, i.status.state])).toEqual([
+		["2026-11-01", "2026-11-22", "open"],
+		["2026-12-01", "2026-12-22", "open"],
+		["2027-01-01", "2027-01-22", "open"],
+	]);
+	// The late day comes: December's is overdue, red, without the grace words.
+	await host!.close();
+	clock = Date.parse("2026-12-22T09:00:00");
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), { services: { subjects: world() } });
+	await host.hello(CAPS);
+	await host.open(O);
+	await host.idle();
+	expect(plain(owed()[1])).toMatchObject({ due: "Dec 1", status: "Overdue" });
+	expect(sub(owed()[1].cells.title)).toBe("Payable · 21 days overdue · Paid automatically · Maple Street mortgage");
+	expect(owed()[1].facts).toEqual({ scheduled: true, autopay: true });
+});
+
+test("a schedule without grace days, autopay or a late fee (World before 1.8) reads as before: no From World card on its obligation", async () => {
+	subjects = [...WORLD, ...MORTGAGE_THINGS];
+	details = [mortgageDetail({ autopay: undefined, graceDays: undefined, lateFee: undefined, repays: undefined, escrow: undefined })];
+	await start(borrower);
+	await host!.idle();
+	expect(owed().map((r: any) => [plain(r).status, sub(r.cells.title), r.facts])).toEqual([
+		["Overdue", "Payable · 48 days overdue · Maple Street mortgage", { scheduled: true }],
+		["Overdue", "Payable · 18 days overdue · Maple Street mortgage", { scheduled: true }],
+	]);
+	expect(card(owed()[1].pane, "From World")).toBeUndefined();
+	expect(listOf(upcoming()!.rows[0].pane, "From World").map((i: any) => i.id)).toEqual(["term", "party-61", "subject"]);
+	// A payment is suggested as ever, and never offered to split: World doesn't say what it repays.
+	await payMortgage();
+	expect(card(mortgagePayment().pane, "Settles").actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-transaction"]);
+	expect(card(mortgagePayment().pane, "Settles").children).toHaveLength(1);
+	expect(mortgagePayment().facts.splittable).toBeUndefined();
+	expect((await event(T, "settle-split", { rowId: mortgagePayment().id })).error).toBe("It can't be split by itself: it needs a loan's payment (World's schedule says which loan), its interest rate in World, and a financial account of kind Loan linked to that arrangement. Settle it, and add its postings in its drawer.");
+	expect((await host!.preview(T, "settle-split", { rowId: mortgagePayment().id }, { instance: AGENT })).unavailable).toContain("It can't be split by itself");
+	expect(withMoney((m) => m.store.all("settlement"))).toEqual([]);
+});
+
+test("Settle and split: a loan payment settles its obligation and divides into interest, principal and escrow, as one change that reverts", async () => {
+	subjects = [...WORLD, ...MORTGAGE_THINGS];
+	details = [mortgageDetail()];
+	await start(borrower);
+	await host!.idle();
+	await payMortgage();
+	const pay = mortgagePayment;
+	const id = pay().id;
+	// The drawer offers both, named: Settle it first, Settle and split beside it, the plain Settle an icon.
+	const settles = () => card(pay().pane, "Settles");
+	expect(settles().actions.map((a: any) => [a.id, a.label, a.primary, a.showLabel])).toEqual([
+		["settle-suggested", "Settle it", true, true],
+		["settle-split", "Settle and split", undefined, true],
+		["settle-transaction", "Settle", undefined, undefined],
+	]);
+	// …and says what the split would book, in figures: a month of 6.25% on the $230,996.80 the loan account owes.
+	expect(settles().children.map((n: any) => n.text)).toEqual([
+		"Looks like it pays Cedar Home Servicing · Payment, Dec 2026 (Maple Street mortgage): $2,150.00 due Dec 1.",
+		"Settle and split also divides it: interest $1,203.11 to Fees & interest, principal $496.89 to Maple Street mortgage, escrow $450.00 to Home: Rent or mortgage.",
+	]);
+	expect(pay().facts).toMatchObject({ suggested: true, splittable: true });
+	// An agent's Settle and split says all of it before the person allows it, and changes nothing.
+	expect((await host!.preview(T, "settle-split", { rowId: id }, { instance: AGENT })).summary).toEqual({
+		verb: "Settle and split",
+		icon: "split",
+		tone: "change",
+		item: "monetary obligation",
+		subjects: [{ title: "Cedar Home Servicing · Payment, Dec 2026", context: [{ label: "Outstanding", text: "$2,150.00", icon: "banknote" }, { label: "Due", text: "Dec 1, 2026", icon: "calendar" }] }],
+		changes: [
+			{ field: "Settled with", kind: "add", to: "$2,150.00 of the Dec 1, 2026 payment from Everyday checking" },
+			{ field: "Interest", kind: "add", to: "$1,203.11 to Fees & interest" },
+			{ field: "Principal", kind: "add", to: "$496.89 to Maple Street mortgage" },
+			{ field: "Escrow", kind: "add", to: "$450.00 to Home: Rent or mortgage" },
+		],
+		scope: "Then nothing is outstanding: it is settled. The journal entry becomes a split you can edit. Its interest and escrow are attributed to 12 Maple Street · Maple Street mortgage.",
+	});
+	const state = () =>
+		withMoney((m) => {
+			const e = m.entry(Number(id))!;
+			const label = (ledger: number) => m.accounts().find((a) => a.ledger === ledger)?.name ?? m.ledgerLabel(ledger);
+			return { postings: e.postings.map((p) => [p.key, label(p.ledger), p.amount]), settled: m.settlementsOfEntry(e.id).map((x) => x.amount), loan: m.balance(m.accountNamed("Maple Street mortgage")!.id).balance, attributed: e.postings.filter((p) => m.isCategory(m.ledger(p.ledger))).map((p) => [p.key, m.portions(e.id, p.key).map((x) => [x.amount, x.subject, x.context, x.unclassified])]) };
+		});
+	const before = state();
+	expect(before).toEqual({ postings: [[1, "Everyday checking", -215_000], [2, "Home: Rent or mortgage", 215_000]], settled: [], loan: -23_099_680, attributed: [[2, [[215_000, null, null, true]]]] });
+	// The person presses it: one change with two records, the settlement and the postings.
+	const done = await event(T, "settle-split", { rowId: id });
+	expect(done.error).toBeUndefined();
+	expect(done.toasts.map((t: any) => t.text)).toEqual(["Settled $2,150.00 of Cedar Home Servicing · Payment, Dec 2026 and split the payment"]);
+	expect(done.records!.map((r) => [r.field, r.from, r.to])).toEqual([
+		["Settles", "—", "Cedar Home Servicing · Payment, Dec 2026 $2,150.00"],
+		["Postings", "Home: Rent or mortgage $2,150.00", "Fees & interest $1,203.11, Maple Street mortgage $496.89, Home: Rent or mortgage $450.00"],
+	]);
+	const after = state();
+	expect(after).toEqual({
+		// Balanced: the cash posting as it was, interest and escrow as expenses, principal a transfer that takes the loan down.
+		postings: [[1, "Everyday checking", -215_000], [3, "Fees & interest", 120_311], [4, "Maple Street mortgage", 49_689], [2, "Home: Rent or mortgage", 45_000]],
+		settled: [215_000],
+		loan: -23_099_680 + 49_689,
+		// Its expenses are for the house, under the mortgage.
+		attributed: [[3, [[120_311, "62", "70", false]]], [2, [[45_000, "62", "70", false]]]],
+	});
+	expect(after.postings.reduce((t, p) => t + (p[2] as number), 0)).toBe(0);
+	// The drawer shows an ordinary split the person can edit, and the settlement; nothing is left to suggest.
+	expect(listOf(pay().pane, "Postings").map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
+		["Fees & interest", "Interest · 12 Maple Street · Maple Street mortgage", "-$1,203.11"],
+		["Financial account: Maple Street mortgage", "Principal", "-$496.89"],
+		["Home: Rent or mortgage", "Escrow · 12 Maple Street · Maple Street mortgage", "-$450.00"],
+	]);
+	expect(listOf(pay().pane, "Postings")[0].actions.map((a: any) => a.id)).toEqual(["edit-split", "remove-split"]);
+	expect(settles().actions.map((a: any) => a.id)).toEqual(["settle-transaction"]);
+	expect(pay().facts.splittable).toBeUndefined();
+	expect(owed().map((r: any) => text(r.cells.title))).toEqual(["Cedar Home Servicing · Payment, Nov 2026"]);
+	// Its History line reverts as a whole, newest record first: the postings go back, then the settlement goes.
+	expect(host!.revertible("settle-split")).toBe(true);
+	const [settlesRecord, postingsRecord] = done.records!;
+	const undoPostings = await host!.revert({ ...postingsRecord, name: "settle-split", revert: postingsRecord.revert });
+	expect(undoPostings.error).toBeUndefined();
+	expect(undoPostings.records!.map((r) => [r.field, r.from, r.to])).toEqual([["Postings", "Fees & interest $1,203.11, Maple Street mortgage $496.89, Home: Rent or mortgage $450.00", "Home: Rent or mortgage $2,150.00"]]);
+	const undoSettles = await host!.revert({ ...settlesRecord, name: "settle-split", revert: settlesRecord.revert });
+	expect(undoSettles.error).toBeUndefined();
+	expect(state()).toEqual(before);
+	expect(settles().actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-split", "settle-transaction"]);
+	// …and the revert reverts: the split and the settlement come back, attributed as they were.
+	for (const r of [...undoSettles.records!, ...undoPostings.records!]) expect((await host!.revert({ ...r, name: "settle-split", revert: r.revert })).error).toBeUndefined();
+	expect(state()).toEqual(after);
+	// The person edits a posting after: the old record no longer says what is there, so it is refused, and nothing changes.
+	await event(T, "edit-split", { rowId: id, item: "3" });
+	await draft(T, "split-draft", "ledger", "Home: Utilities");
+	expect((await event(T, "save-split-edit", { dialog: "split-edit" })).error).toBeUndefined();
+	const edited = state();
+	expect(edited.postings).not.toEqual(after.postings);
+	expect((await host!.revert({ ...postingsRecord, name: "settle-split", revert: postingsRecord.revert })).error).toBe("Its postings or their attribution changed since: change them in its drawer.");
+	expect(state()).toEqual(edited);
+});
+
+test("Settle and split follows every settlement rule: nothing to split without a loan account or a rate, a part payment splits what was paid", async () => {
+	subjects = [...WORLD, ...MORTGAGE_THINGS];
+	// No interest rate in World: the payment is suggested, and not offered to split.
+	const noRate = mortgageDetail();
+	details = [{ ...noRate, terms: noRate.terms.filter((t: any) => t.type !== "interest-rate") }];
+	await start(borrower);
+	await host!.idle();
+	await payMortgage("-2100");
+	const settles = () => card(mortgagePayment().pane, "Settles");
+	expect(settles().actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-transaction"]);
+	// World gains the rate: the offer appears, for what was paid ($2,100.00 of $2,150.00).
+	details = [mortgageDetail()];
+	await host!.serviceChange("subjects", { ids: ["70"] });
+	await host!.idle();
+	expect(settles().actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-split", "settle-transaction"]);
+	expect(settles().children[1].text).toBe("Settle and split also divides it: interest $1,203.11 to Fees & interest, principal $446.89 to Maple Street mortgage, escrow $450.00 to Home: Rent or mortgage.");
+	expect((await host!.preview(T, "settle-split", { rowId: mortgagePayment().id }, { instance: AGENT })).summary!.scope).toStartWith("$50.00 stays outstanding.");
+	// The loan account is archived: nothing to transfer the principal to.
+	const loan = withMoney((m) => String(m.accountNamed("Maple Street mortgage")!.id));
+	await event(A, "archive", { rowId: loan });
+	expect(settles().actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-transaction"]);
+	await host!.setView(A, PERSON, { filters: { state: ["archived"] } });
+	await event(A, "unarchive", { rowId: loan });
+	const done = await event(T, "settle-split", { rowId: mortgagePayment().id });
+	expect(done.error).toBeUndefined();
+	// What was paid is settled; the rest stays outstanding.
+	expect(withMoney((m) => m.obligations().map((o) => [o.due, m.outstanding(o), m.status(o)]))).toEqual([
+		["2026-11-01", 215_000, "overdue"],
+		["2026-12-01", 5_000, "partly"],
+	]);
+	expect(withMoney((m) => m.entry(Number(mortgagePayment().id))!.postings.map((p) => p.amount))).toEqual([-210_000, 120_311, 44_689, 45_000]);
+	// It settles something now: asking again is refused, and changes nothing.
+	expect((await event(T, "settle-split", { rowId: mortgagePayment().id })).error).toBe("Nothing open looks like what it pays: choose the monetary obligation with Settle.");
+});
+
+const depositTerm = () => ({
+	id: "110",
+	type: "deposit",
+	typeLabel: "Deposit",
+	name: "Security deposit",
+	notes: "",
+	reads: "",
+	timeline: [{ from: "", until: "", fields: { payer: inRole("2", "Tenant", ["20", "21"]), holder: inRole("1", "Landlord", ["1"]), amount: 400_000, currency: "USD", due: "2026-12-05", returnDays: 14 } }],
+	flows: [
+		{ date: "2026-12-05", from: inRole("2", "Tenant", ["20", "21"]), to: inRole("1", "Landlord", ["1"]), amount: 400_000, currency: "USD", name: "Security deposit" },
+		{ date: "2027-02-14", from: inRole("1", "Landlord", ["1"]), to: inRole("2", "Tenant", ["20", "21"]), amount: 400_000, currency: "USD", name: "Security deposit returned" },
+	],
+});
+
+test("a deposit's payment is an obligation once due and its return an expected flow, each read as a schedule's", async () => {
+	subjects = [...WORLD, ...LEASE_THINGS];
+	details = [{ ...leaseDetail(null), ends: "2027-01-31", terms: [depositTerm()] }];
+	await start(books);
+	await host!.idle();
+	expect(owed().map(plain)).toEqual([{ title: "Jordan Lee · Security deposit", due: "Dec 5", amount: "$4,000.00", outstanding: "$4,000.00", status: "Overdue" }]);
+	expect(sub(owed()[0].cells.title)).toBe("Receivable · 14 days overdue · Harbor View lease");
+	expect(owed()[0].facts).toEqual({ scheduled: true });
+	expect(upcoming()!.rows.map(plain)).toEqual([{ title: "Jordan Lee · Security deposit returned", due: "Feb 14, 2027", amount: "$4,000.00", outstanding: "$4,000.00", status: "Expected" }]);
+	expect(sub(upcoming()!.rows[0].cells.title)).toBe("Payable · In 57 days · Harbor View lease");
+	expect(listOf(upcoming()!.rows[0].pane, "From World").map((i: any) => [i.title, i.subtitle])).toEqual([
+		["Security deposit · Harbor View lease", "Commitment schedule"],
+		["Jordan Lee", "Receives"],
+		["Priya Shah", "Receives"],
+		["Harbor View flat", "Subject"],
+	]);
+	// World's own key for each: it asks the service by it.
+	expect((await status(["world:110:2026-12-05", "world:110:2027-02-14"])).map((i) => [i.key, i.status.reason, i.amount, i.late])).toEqual([
+		["world:110:2026-12-05", "Not paid yet", 400_000, null],
+		["world:110:2027-02-14", "Expected, not due yet", 400_000, null],
+	]);
+	// Jordan pays it: suggested and settled like any payment.
+	await event(T, "new-transaction", {});
+	await draft(T, "transaction-draft", "counterparty", "Jordan Lee");
+	await draft(T, "transaction-draft", "amount", "+4000");
+	await draft(T, "transaction-draft", "date", "2026-12-05");
+	await event(T, "save-transaction", { dialog: "transaction-new" });
+	expect(card(row(T, "Jordan Lee").pane, "Settles").children[0].text).toBe("Looks like it pays Jordan Lee · Security deposit (Harbor View lease): $4,000.00 due Dec 5.");
+	expect((await event(T, "settle-suggested", { rowId: row(T, "Jordan Lee").id })).error).toBeUndefined();
+	expect(owed()).toEqual([]);
+	// A World before 1.8 answers the deposit without flows: nothing comes of it.
+	const { flows: _, ...old } = depositTerm();
+	details = [{ ...leaseDetail(null), ends: "2027-01-31", terms: [old] }];
+	await host!.serviceChange("subjects", { ids: ["50"] });
+	await host!.idle();
+	expect(upcoming()).toBeUndefined();
+	expect(withMoney((m) => m.obligations().map((o) => o.reference))).toEqual(["Security deposit"]);
+});
+
+test("the sandbox: World's sample mortgage gets its loan account and payments, the latest left to settle and split, once", async () => {
+	subjects = [...WORLD, ...MORTGAGE_THINGS];
+	details = [mortgageDetail()];
+	await start(undefined, { sandbox: true });
+	await host!.idle();
+	const loan = withMoney((m) => m.accountNamed("Maple Street mortgage")!);
+	expect(loan).toMatchObject({ kind: "loan", arrangement: "70", arrangementName: "Maple Street mortgage" });
+	// The books start 75 days back (Oct 5): November's payment is settled and split, December's waits for the person.
+	const rows = () => rowsTitled(T, "Cedar Home Servicing");
+	expect(rows().map((r: any) => [r.cells.date, text(r.cells.amount), sub(r.cells.counterparty)])).toEqual([
+		["Dec 1", "-$2,150.00", "Home: Rent or mortgage"],
+		["Nov 1", "-$2,150.00", "3 postings"],
+	]);
+	expect(card(rows()[0].pane, "Settles").actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-split", "settle-transaction"]);
+	expect(card(rows()[0].pane, "Settles").children[1].text).toStartWith("Settle and split also divides it: interest $1,333.58 to Fees & interest, principal $366.42 to Maple Street mortgage, escrow $450.00 to Home: Rent or mortgage.");
+	expect(listOf(rows()[1].pane, "Postings").map((i: any) => [i.title, i.meta])).toEqual([
+		["Fees & interest", "-$1,335.48"],
+		["Financial account: Maple Street mortgage", "-$364.52"],
+		["Home: Rent or mortgage", "-$450.00"],
+	]);
+	expect(owed().filter((r: any) => text(r.cells.title).startsWith("Cedar")).map((r: any) => [text(r.cells.title), sub(r.cells.title)])).toEqual([["Cedar Home Servicing · Payment, Dec 2026", "Payable · Due Dec 1 · late after Dec 21 · Paid automatically · Maple Street mortgage · Personal"]]);
+	const count = () => withMoney((m) => [m.accounts().filter((a) => a.name.startsWith("Maple")).length, m.entries().filter((e) => e.counterparty === m.counterpartyNamed("Cedar Home Servicing")!.id).length]);
+	expect(count()).toEqual([1, 2]);
+	// World answers again, and Money starts again: nothing is made twice.
+	await host!.serviceChange("subjects", { all: true });
+	await host!.idle();
+	await host!.close();
+	host = fakeHost(moneyPlugin({ file, now: () => ++clock }), { sandbox: true, services: { subjects: world() } });
+	await host.hello(CAPS);
+	await host.open(T);
+	await host.idle();
+	expect(count()).toEqual([1, 2]);
+});
+
+test("the sandbox with a World that doesn't say what the mortgage's payment repays: Money's sample alone", async () => {
+	subjects = [...WORLD, ...MORTGAGE_THINGS];
+	details = [mortgageDetail({ repays: undefined, escrow: undefined, autopay: undefined, graceDays: undefined, lateFee: undefined })];
+	await start(undefined, { sandbox: true });
+	await host!.idle();
+	expect(withMoney((m) => [m.accountNamed("Maple Street mortgage"), m.accounts().length])).toEqual([undefined, SAMPLE_ACCOUNTS.length]);
+	expect(rowsTitled(T, "Cedar Home Servicing")).toEqual([]);
+});
+
 // ── The obligations service ──
 
 const status = async (keys: string[]) => {
@@ -1365,8 +1720,9 @@ test("obligations: an occurrence's status by its key, settled succeeded, void ca
 	const [nov, dec] = withMoney((m) => m.obligations().map((o) => String(o.id)));
 	const jan = withMoney((m) => String(m.upcoming()[0].id));
 	expect(await status(["world:100:2026-12-01", "world:100:2027-01-01", "world:100:2026-10-01", "world:999:2027-01-01"])).toEqual([
-		{ key: "world:100:2026-12-01", status: { state: "open", reason: "Not paid yet" }, amount: 200_000, outstanding: 200_000, currency: "USD", decimals: 2, due: "2026-12-01", estimate: false, screen: "obligations", select: dec },
-		{ key: "world:100:2027-01-01", status: { state: "open", reason: "Expected, not due yet" }, amount: 200_000, outstanding: 200_000, currency: "USD", decimals: 2, due: "2027-01-01", estimate: false, screen: "obligations", select: jan },
+		// `late` (1.1.0) is null: the schedule gives no days before a payment is late.
+		{ key: "world:100:2026-12-01", status: { state: "open", reason: "Not paid yet" }, amount: 200_000, outstanding: 200_000, currency: "USD", decimals: 2, due: "2026-12-01", late: null, estimate: false, screen: "obligations", select: dec },
+		{ key: "world:100:2027-01-01", status: { state: "open", reason: "Expected, not due yet" }, amount: 200_000, outstanding: 200_000, currency: "USD", decimals: 2, due: "2027-01-01", late: null, estimate: false, screen: "obligations", select: jan },
 	]);
 	await settle();
 	host!.serviceNotifies.length = 0;
@@ -1445,7 +1801,7 @@ test("hosts without history or list links get drawers without them", async () =>
 test("the map: openers are view, Saves write, deletes are destructive, documents open outside", () => {
 	const actions = ui.declarations.actions as Record<string, { effect: string; agent?: boolean }>;
 	for (const [id, a] of Object.entries(actions)) {
-		if (id.startsWith("save-") || id.startsWith("move-") || ["clear", "unclear", "archive", "unarchive", "void", "unvoid", "settle-suggested"].includes(id)) expect([id, a.effect]).toEqual([id, "write"]);
+		if (id.startsWith("save-") || id.startsWith("move-") || ["clear", "unclear", "archive", "unarchive", "void", "unvoid", "settle-suggested", "settle-split"].includes(id)) expect([id, a.effect]).toEqual([id, "write"]);
 		// Removing a portion merges it into another: nothing is lost.
 		else if (id === "remove-portion") expect(a.effect).toBe("write");
 		// It opens the dialog that asks where its postings go.

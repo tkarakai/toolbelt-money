@@ -6,7 +6,7 @@
 import { InvalidInput, SUMMARY_LIMITS, type PreviewResult, type PreviewSummary, type SummaryChip } from "@toolbelt/sdk";
 import { L, N, STATUS_LABELS } from "./labels";
 import type { Entry, Obligation } from "./model";
-import { transactionTitle, type Draft, type Names, type Seen } from "./ui";
+import { splitOf, splitTarget, transactionTitle, type Draft, type Names, type Seen } from "./ui";
 
 /** What a preview reads: the books' names, the dialog's draft and the rows the payload names. */
 export type PreviewEnv = {
@@ -96,6 +96,34 @@ function summarize(env: PreviewEnv, name: string, payload: Record<string, unknow
 			if (!hit) throw new InvalidInput(`Nothing open looks like what it pays: choose the ${N.obligation} with Settle.`);
 			const amount = Math.min(m.outstanding(hit.obligation), m.capacity(seen.entry.id, hit.posting.key));
 			return settling(env, hit.obligation, seen.entry, hit.posting.key, amount);
+		}
+		case "settle-split": {
+			const seen = env.seen(payload.rowId);
+			const hit = m.suggestSettlement(seen.entry);
+			if (!hit) throw new InvalidInput(`Nothing open looks like what it pays: choose the ${N.obligation} with Settle.`);
+			const plan = splitOf(n, seen.entry, hit);
+			if (!plan) throw new InvalidInput(L.noSplit);
+			const o = hit.obligation;
+			const amount = Math.min(m.outstanding(o), m.capacity(seen.entry.id, hit.posting.key));
+			const base = settling(env, o, seen.entry, hit.posting.key, amount);
+			const left = m.outstanding(o) - amount;
+			const attributed = m.splitToAttribute(seen.entry, plan, o);
+			const subject = attributed.length ? env.subjectOf(o) : null;
+			return {
+				...base,
+				verb: L.settleSplit,
+				icon: "split",
+				changes: [...base.changes, ...plan.parts.map((x) => ({ field: L.splitMemo[x.kind], kind: "add" as const, to: fit(`${m.moneyIn(o.chart, x.amount)} to ${splitTarget(n, x.ledger)}`) }))],
+				scope: fit(
+					[
+						left <= 0 ? "Then nothing is outstanding: it is settled." : `${m.moneyIn(o.chart, left)} stays outstanding.`,
+						`The ${N.entry} becomes a split you can edit.`,
+						attributed.length ? `Its ${attributed.map((p) => (plan.parts.find((x) => x.ledger === p.ledger)?.kind ?? "")).filter(Boolean).join(" and ")} ${attributed.length === 1 ? "is" : "are"} attributed to ${[subject?.name, n.w.name(o.context, o.contextName)].filter(Boolean).join(" · ")}.` : "",
+					]
+						.filter(Boolean)
+						.join(" "),
+				),
+			};
 		}
 		case "save-settle-entry": {
 			if (draft?.dialog !== "settle-entry") return null;

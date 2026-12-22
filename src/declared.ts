@@ -47,11 +47,19 @@ const WORLD_FACT = `World is connected, or its attribution names something in Wo
 const CLASSIFIED =  `On once someone has said what it was for; off is unclassified. On with neither a ${N.Subject.toLowerCase()} nor a ${N.Context.toLowerCase()}: about nothing in particular.`;
 
 /** A transaction's facts, which its row's actions, fields and drawer depend on. A true-or-false fact left out is false. */
-export const transactionFacts = (f: { cleared: boolean; transfer: boolean; split: boolean; cross: boolean; portions: boolean; category: boolean; suggested: boolean; world: boolean }): Facts =>
+export const transactionFacts = (f: { cleared: boolean; transfer: boolean; split: boolean; cross: boolean; portions: boolean; category: boolean; suggested: boolean; splittable: boolean; world: boolean }): Facts =>
 	Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 export const accountFacts = (a: { archived: boolean }, used: boolean): Facts => ({ ...(a.archived && { archived: true }), ...(used && { used: true }) });
-export const obligationFacts = (o: { void: boolean; estimate?: boolean; occurrence: string | null }, settled: boolean, paid: boolean): Facts => ({ ...(o.void && { void: true }), ...(settled && { settled: true }), ...(paid && { paid: true }), ...(o.estimate && { estimate: true }), ...(o.occurrence !== null && { scheduled: true }) });
-export const expectedFacts = (e: { estimate: boolean }): Facts => ({ expected: true, ...(e.estimate && { estimate: true }) });
+export const obligationFacts = (o: { void: boolean; estimate?: boolean; occurrence: string | null; autopay?: boolean }, settled: boolean, paid: boolean, grace: boolean): Facts => ({
+	...(o.void && { void: true }),
+	...(settled && { settled: true }),
+	...(paid && { paid: true }),
+	...(o.estimate && { estimate: true }),
+	...(o.occurrence !== null && { scheduled: true }),
+	...(o.autopay && { autopay: true }),
+	...(grace && { grace: true }),
+});
+export const expectedFacts = (e: { estimate: boolean; autopay?: boolean }): Facts => ({ expected: true, ...(e.estimate && { estimate: true }), ...(e.autopay && { autopay: true }) });
 export const ledgerFacts = (f: { used: boolean; first: boolean; last: boolean; fixed: boolean }): Facts => Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 export const chartFacts = (f: { used: boolean; first: boolean; last: boolean; only: boolean }): Facts => Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
 
@@ -135,6 +143,7 @@ export const ui = declarePlugin({
 						portions: { describe: `Its one income or expense ${N.posting}'s attribution has several ${N.portions}: the drawer lists them.` },
 						category: { describe: `It has income or expense ${N.postings} to attribute.` },
 						suggested: { describe: `It looks like it pays an open ${N.obligation} (same ${N.counterparty}, about the amount outstanding, near the due day): its drawer's Settles names it, and Settle it confirms.` },
+						splittable: { describe: `The ${N.obligation} it looks like it pays repays a loan (World's ${N.schedule} says which), and a ${N.account} of kind Loan is linked to that arrangement: its drawer's Settles says how ${L.settleSplit} would divide it into interest, principal and escrow.` },
 						world: { describe: WORLD_FACT },
 					},
 					forms: ["transaction", "transfer"],
@@ -178,14 +187,16 @@ export const ui = declarePlugin({
 			},
 			tables: {
 				obligations: {
-					row: `A ${N.obligation}, titled by its ${N.counterparty} and reference, with its context, due date, amount, outstanding and status (derived). The last group, ${N.Expecteds}, holds what World's ${N.schedule}s predict for the next 90 days (the expected fact), titled the same way, by the party who becomes its ${N.counterparty} ("Jordan Lee · Rent, Jan 2027"), with the amount from the ${N.entity}'s side.`,
+					row: `A ${N.obligation}, titled by its ${N.counterparty} and reference, with its context, due date, amount, outstanding and status (derived). The last group, ${N.Expecteds}, holds what World's ${N.schedule}s and deposits predict for the next 90 days (the expected fact), titled the same way, by the party who becomes its ${N.counterparty} ("Jordan Lee · Rent, Jan 2027", "Jordan Lee · Deposit return"), with the amount from the ${N.entity}'s side.`,
 					facts: {
 						expected: { describe: `An ${N.expected}: not owed yet. It becomes a ${N.obligation} on its day. Read only: change the ${N.schedule} in World.` },
 						void: { describe: "Void: kept, owes nothing." },
 						settled: { describe: `Some of it is settled: its ${N.chart} and direction stay.` },
 						paid: { describe: "Nothing is outstanding." },
 						estimate: { describe: "Its amount is a variable schedule's estimate: set the amount once it's known." },
-						scheduled: { describe: "A World commitment schedule incurred it: its reference names the term and period, its context the arrangement." },
+						scheduled: { describe: "A World commitment schedule (or a deposit's payment or return) incurred it: its reference names the term and period, its context the arrangement." },
+						autopay: { describe: `Its schedule in World says it is paid automatically. Nothing is settled on its own: a ${N.settlement} is still confirmed.` },
+						grace: { describe: "Its due day has passed and it isn't late yet: its schedule in World gives days before a payment is late. It is overdue from the day after the one its row names." },
 					},
 					forms: ["obligation"],
 					lists: {
@@ -238,6 +249,7 @@ export const ui = declarePlugin({
 		"settle-transaction": { effect: "view", label: L.settle, on: "details:transactions", when: { transfer: false }, opens: "settle-entry", icon: "badge-check", describe: `Applies this ${N.entry}'s money to a ${N.obligation} (an invoice). It opens its dialog, whose Save records the ${N.settlement}.` },
 		"save-settle-entry": { effect: "write", preview: true, revertible: true, describe: `The Settle dialog's Save: records the ${N.settlement}.` },
 		"settle-suggested": { effect: "write", label: L.settleSuggested, on: "details:transactions", when: { suggested: true }, icon: "badge-check", preview: true, revertible: true, describe: `Settles the open ${N.obligation} this ${N.entry} looks like it pays (its drawer names it), with what's outstanding or what's left of the ${N.entry}. A ${N.entry} nobody has attributed yet is attributed to the ${N.obligation}'s arrangement.` },
+		"settle-split": { effect: "write", label: L.settleSplit, on: "details:transactions", when: { splittable: true }, icon: "split", preview: true, revertible: true, describe: `Settles the open ${N.obligation} as Settle it does, and divides the ${N.entry}'s loan payment into ${N.postings}: escrow (the schedule's, to an escrow ${N.account} linked to the arrangement, else to the ${N.entry}'s ${N.ledger}), interest (a month's on what the loan's ${N.account} owed before the payment, at World's yearly rate on the due day, to the ${N.entry}'s expense ${N.ledger}, else Fees & interest) and principal (the rest, a transfer to the loan's ${N.account}). The drawer's Settles gives the figures. One change: it reverts as a whole, and the ${N.postings} can be edited after.` },
 		"remove-settlement": { effect: "destructive", label: L.remove, on: ["items:settles", "items:settlements"], confirm: `Remove this ${N.settlement}? The ${N.entry} and the ${N.obligation} stay.`, icon: "unlink", tone: "destructive", preview: true, revertible: true, describe: `Removes the ${N.settlement}; the ${N.obligation} is owed again by that much.` },
 		"open-obligation": { effect: "view", agent: false, label: L.open, on: ["details:transactions", "details:counterparties"], icon: "arrow-up-right" },
 		"add-receipt": { effect: "view", label: L.addReceipt, on: "details:transactions", opens: "document-new", icon: "file-plus", describe: `Links one of the person's files to it (a receipt, an invoice), where the file is. It opens the ${L.addReceipt} dialog, whose Save adds the link.` },

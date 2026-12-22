@@ -53,9 +53,9 @@
       },
       {
         "id": "obligations",
-        "api": "1.0.0",
+        "api": "1.1.0",
         "title": "Whether payments are made",
-        "description": "For World's schedules (rent, premiums): whether each payment due is paid, how much is still outstanding and when it was settled. Plugins you allow read this; they can't change your books."
+        "description": "For World's schedules and deposits (rent, premiums, loan payments): whether each payment due is paid, how much is still outstanding, when it is late and when it was settled. Plugins you allow read this; they can't change your books."
       }
     ],
     "uses": [
