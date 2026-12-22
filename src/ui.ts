@@ -1247,8 +1247,8 @@ function expectedRow(n: Names, e: Expected): Row {
 
 /** Parts of a line under a title, joined with " · ": plain text unless a part is a typed value. */
 const dotted = (parts: (string | TypedValue)[]): string | TypedValue => (parts.every((x) => typeof x === "string") ? parts.join(" · ") : typed.text(parts.flatMap((x, i) => (i ? [" · ", x] : [x]))));
-/** "Due Dec 1 · late after Dec 16": due, and not late until its grace days run out. */
-const graceWords = (due: string, until: string, today: string): TypedValue => typed.text([`${L.due} `, nearDay(due, today), ` · ${L.lateAfter} `, nearDay(until, today)]);
+/** "Late after Dec 16 · due Dec 1": due, and not late until its grace days run out. The late day comes first: a phone cuts the line after it. */
+const graceWords = (due: string, until: string, today: string): TypedValue => typed.text([`${sentence(L.lateAfter)} `, nearDay(until, today), ` · ${L.due.toLowerCase()} `, nearDay(due, today)]);
 /** The marks beside an obligation's or an expected flow's title: an estimate's dashed circle, and a bolt for one paid automatically (a narrow row cuts the words under it short). */
 const titleMarks = (estimate: boolean | undefined, autopay: boolean | undefined) => {
 	const marks = [...(estimate ? [{ icon: "circle-dashed", tooltip: L.estimateHint }] : []), ...(autopay ? [{ icon: "zap", tooltip: L.autopay }] : [])];

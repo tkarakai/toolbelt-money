@@ -235,7 +235,7 @@ export const MATCH_ESTIMATE = 0.3;
 /** The first day an obligation or an expected flow is late: its schedule's, else the day after it's due. */
 export const lateFrom = (x: { late?: string; due?: string; date?: string }) => x.late ?? addDays(x.due ?? x.date ?? "", 1);
 /**
- * The last day before it is late, while it is due and in its grace days ("Due Dec 1 · late after
+ * The last day before it is late, while it is due and in its grace days ("Late after
  * Dec 16"): undefined before or on its due day, once it is late, and without grace days.
  */
 export const graceUntil = (x: { late?: string; due: string }, today: string) => (x.late !== undefined && today > x.due && today < x.late ? addDays(x.late, -1) : undefined);

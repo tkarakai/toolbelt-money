@@ -1408,7 +1408,7 @@ test("a schedule's grace days and autopay: due and not late on the row, Paid aut
 		{ title: "Cedar Home Servicing · Payment, Nov 2026", due: "Nov 1", amount: "$2,150.00", outstanding: "$2,150.00", status: "Overdue" },
 		{ title: "Cedar Home Servicing · Payment, Dec 2026", due: "Dec 1", amount: "$2,150.00", outstanding: "$2,150.00", status: "Open" },
 	]);
-	expect(owed().map((r: any) => sub(r.cells.title))).toEqual(["Payable · 48 days overdue · Paid automatically · Maple Street mortgage", "Due Dec 1 · late after Dec 21 · Payable · Paid automatically · Maple Street mortgage"]);
+	expect(owed().map((r: any) => sub(r.cells.title))).toEqual(["Payable · 48 days overdue · Paid automatically · Maple Street mortgage", "Late after Dec 21 · due Dec 1 · Payable · Paid automatically · Maple Street mortgage"]);
 	// A bolt beside the title says it too: a phone cuts the line under it short.
 	expect(owed().map((r: any) => r.cells.title.marks)).toEqual([[{ icon: "zap", tooltip: "Paid automatically" }], [{ icon: "zap", tooltip: "Paid automatically" }]]);
 	const [nov, dec] = owed();
@@ -1419,7 +1419,7 @@ test("a schedule's grace days and autopay: due and not late on the row, Paid aut
 	expect(nov.facts).toEqual({ scheduled: true, autopay: true });
 	expect(dec.facts).toEqual({ scheduled: true, autopay: true, grace: true });
 	// Its dates are typed: the person's date format writes them.
-	expect(walk(host!.tree(O)).find((n) => n.type === "table").rows[1].cells.title.sub).toEqual({ typed: "text", parts: ["Due ", { typed: "date", date: "2026-12-01", style: "day" }, " · late after ", { typed: "date", date: "2026-12-21", style: "day" }, " · Payable · Paid automatically · Maple Street mortgage"] });
+	expect(walk(host!.tree(O)).find((n) => n.type === "table").rows[1].cells.title.sub).toEqual({ typed: "text", parts: ["Late after ", { typed: "date", date: "2026-12-21", style: "day" }, " · due ", { typed: "date", date: "2026-12-01", style: "day" }, " · Payable · Paid automatically · Maple Street mortgage"] });
 	// The drawer says what is outstanding until when, and what World's schedule says about paying it.
 	expect(dec.pane.find((n: any) => n.type === "stats").items[0]).toEqual({ label: "Outstanding", value: "$2,150.00", hint: "Late after Dec 21, 2026" });
 	expect(nov.pane.find((n: any) => n.type === "stats").items[0]).toMatchObject({ hint: "48 days overdue", tone: "danger" });
@@ -1685,7 +1685,7 @@ test("the sandbox: World's sample mortgage gets its loan account and payments, t
 		["Financial account: Maple Street mortgage", "-$364.52"],
 		["Home: Rent or mortgage", "-$450.00"],
 	]);
-	expect(owed().filter((r: any) => text(r.cells.title).startsWith("Cedar")).map((r: any) => [text(r.cells.title), sub(r.cells.title)])).toEqual([["Cedar Home Servicing · Payment, Dec 2026", "Due Dec 1 · late after Dec 21 · Payable · Paid automatically · Maple Street mortgage · Personal"]]);
+	expect(owed().filter((r: any) => text(r.cells.title).startsWith("Cedar")).map((r: any) => [text(r.cells.title), sub(r.cells.title)])).toEqual([["Cedar Home Servicing · Payment, Dec 2026", "Late after Dec 21 · due Dec 1 · Payable · Paid automatically · Maple Street mortgage · Personal"]]);
 	const count = () => withMoney((m) => [m.accounts().filter((a) => a.name.startsWith("Maple")).length, m.entries().filter((e) => e.counterparty === m.counterpartyNamed("Cedar Home Servicing")!.id).length]);
 	expect(count()).toEqual([1, 2]);
 	// World answers again, and Money starts again: nothing is made twice.

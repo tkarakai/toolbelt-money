@@ -63,8 +63,8 @@ counterparty, about the amount, near the due day), its drawer says so: **Settle 
 says what the payment was for (the arrangement and what it's about), unless you already have.
 
 What a schedule says about paying it comes along (a World whose `subjects` is 1.8 or later). With days of grace, a
-payment is overdue only once they have run out: until then its row reads "Due Dec 1 · late after
-Dec 16" and nothing is red. One that is **paid automatically** says so under its title and in its
+payment is overdue only once they have run out: until then its row reads "Late after Dec 16 ·
+due Dec 1" and nothing is red. One that is **paid automatically** says so under its title and in its
 drawer; Money still waits for you to confirm the payment. A **deposit**'s payment and its return
 are expected flows and monetary obligations like any other.
 

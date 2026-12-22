@@ -612,8 +612,8 @@ the `counterparty` form, its ten newest journal entries and its monetary obligat
 and keeps what's owed in view on a phone. Monetary obligation (counterparty · reference, with
 direction, how soon ("In 5 days", "Due today", "3 days overdue"), "Paid automatically" when its
 schedule says so (and a bolt beside the title, which a narrow row keeps), context and, with several
-charts, chart under it; within its days of grace the line starts "Due Dec 1 · late after Dec 16",
-before the direction, so a phone shows both days, and nothing is red), Due (red when overdue), Amount, Outstanding and Status (Open, Partly settled,
+charts, chart under it; within its days of grace the line starts "Late after Dec 16 · due Dec 1",
+before the direction, the late day first so a phone keeps it, and nothing is red), Due (red when overdue), Amount, Outstanding and Status (Open, Partly settled,
 Settled, Overdue in red, Void; an estimate's dashed mark), grouped by urgency (Overdue, Next 7
 days, Later), soonest due first; a group's outstanding is in its header only when its rows all go
 one way (money owed to the person and money they owe are never added). After Later comes **Expected
