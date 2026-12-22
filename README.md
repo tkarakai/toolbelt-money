@@ -71,9 +71,10 @@ are expected flows and monetary obligations like any other.
 A **loan payment** is interest, principal and often escrow in one amount. When World's schedule
 says which loan a payment repays, the arrangement has an interest rate, and a financial account of
 kind Loan is linked to that arrangement, the drawer also offers **Settle and split** and says what
-it would book: "interest $1,203.11 to Fees & interest, principal $496.89 to Maple Street mortgage,
-escrow $450.00 to Home: Rent or mortgage". Interest is a month of the yearly rate on what the loan
-account owed before the payment; escrow is what the schedule names (to an escrow account linked to
+it would book: "interest $1,203.11 to Fees & interest: Maple Street mortgage interest, principal
+$496.89 to Maple Street mortgage, escrow $450.00 to Home: Rent or mortgage". Interest is a month of
+the yearly rate on what the loan account owed before the payment, on the loan's own ledger account
+(added the first time; what it was for, the house, is its attribution); escrow is what the schedule names (to an escrow account linked to
 the same arrangement, if you keep one); the rest is principal, a transfer that takes the loan
 down. It is one change you can revert, and it leaves an ordinary split you can edit.
 

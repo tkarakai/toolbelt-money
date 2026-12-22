@@ -350,7 +350,7 @@ hasn't divided. The parts, in minor units, always adding up to the payment (`spl
 | Part | Amount | Goes to |
 | --- | --- | --- |
 | Escrow | The schedule's `escrow`, at most the payment | An asset financial account linked to the same arrangement that isn't a loan (an escrow account the person keeps); else the entry's ledger account; else Uncategorized expenses |
-| Interest | A month's interest on what the loan account owed before the entry (`balanceBefore`), at World's yearly rate on the due day: `owed × rate ÷ 12`, rounded half up; at most the payment less escrow | The entry's expense ledger account, unless escrow stays on it; else the ledger account named Fees & interest; else Uncategorized expenses |
+| Interest | A month's interest on what the loan account owed before the entry (`balanceBefore`), at World's yearly rate on the due day: `owed × rate ÷ 12`, rounded half up; at most the payment less escrow | The loan's own expense ledger account, "{loan account} interest" ("Maple Street mortgage interest"), found by that name anywhere in the chart, so each loan's interest adds up on its own (as a lender's yearly interest statement does); without one, Settle and split adds it (`create`, `NEW_LEDGER` in the plan until then) under Fees & interest when that is a top-level expense one, else at the top level. Reverting leaves it, unused. What the interest was for (the house) is its attribution |
 | Principal | The rest | The loan's financial account (a transfer) |
 
 The rate is decimal text in percent with up to four decimals ("6.25"); interest is computed in
@@ -590,8 +590,8 @@ financial account first" without accounts, else what N and T do.
   "Looks like it pays Jordan Lee · Rent, Dec 2026 (Harbor View lease): $2,000.00 due Dec 1." and
   Settle it, the card's filled, labelled button; while `splittable`, Settle and split, labelled
   beside it, and a second line with its figures: "Settle and split also divides it: interest
-  $1,203.11 to Fees & interest, principal $496.89 to Maple Street mortgage, escrow $450.00 to
-  Home: Rent or mortgage."),
+  $1,203.11 to Fees & interest: Maple Street mortgage interest (new), principal $496.89 to Maple
+  Street mortgage, escrow $450.00 to Home: Rent or mortgage.", "(new)" while it is still to add),
   **Documents** (Add document; Open, Show in Finder, Edit, Remove).
 
 **Financial accounts** (`screen:accounts`): the table `accounts`, Financial account (its kind
@@ -610,7 +610,8 @@ the `counterparty` form, its ten newest journal entries and its monetary obligat
 
 **Monetary obligations** (`screen:obligations`): one table, `obligations`, so it fills the screen
 and keeps what's owed in view on a phone. Monetary obligation (counterparty · reference, with
-direction, how soon ("In 5 days", "Due today", "3 days overdue"), "Paid automatically" when its
+direction, how soon ("In 5 days", "Due today", "3 days overdue", counted from its last day on
+time: its due day, or the last of its days of grace), "Paid automatically" when its
 schedule says so (and a bolt beside the title, which a narrow row keeps), context and, with several
 charts, chart under it; within its days of grace the line starts "Late after Dec 16 · due Dec 1",
 before the direction, the late day first so a phone keeps it, and nothing is red), Due (red when overdue), Amount, Outstanding and Status (Open, Partly settled,

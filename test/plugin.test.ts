@@ -1403,12 +1403,12 @@ test("a schedule's grace days and autopay: due and not late on the row, Paid aut
 	details = [mortgageDetail()];
 	await start(books);
 	await host!.idle();
-	// Dec 19, late after 20 days: November's is late since Nov 22, December's is due and has until Dec 21.
+	// Dec 19, late after 20 days: November's is late since Nov 22 (its days overdue count from then), December's is due and has until Dec 21.
 	expect(owed().map(plain)).toEqual([
 		{ title: "Cedar Home Servicing · Payment, Nov 2026", due: "Nov 1", amount: "$2,150.00", outstanding: "$2,150.00", status: "Overdue" },
 		{ title: "Cedar Home Servicing · Payment, Dec 2026", due: "Dec 1", amount: "$2,150.00", outstanding: "$2,150.00", status: "Open" },
 	]);
-	expect(owed().map((r: any) => sub(r.cells.title))).toEqual(["Payable · 48 days overdue · Paid automatically · Maple Street mortgage", "Late after Dec 21 · due Dec 1 · Payable · Paid automatically · Maple Street mortgage"]);
+	expect(owed().map((r: any) => sub(r.cells.title))).toEqual(["Payable · 28 days overdue · Paid automatically · Maple Street mortgage", "Late after Dec 21 · due Dec 1 · Payable · Paid automatically · Maple Street mortgage"]);
 	// A bolt beside the title says it too: a phone cuts the line under it short.
 	expect(owed().map((r: any) => r.cells.title.marks)).toEqual([[{ icon: "zap", tooltip: "Paid automatically" }], [{ icon: "zap", tooltip: "Paid automatically" }]]);
 	const [nov, dec] = owed();
@@ -1422,7 +1422,7 @@ test("a schedule's grace days and autopay: due and not late on the row, Paid aut
 	expect(walk(host!.tree(O)).find((n) => n.type === "table").rows[1].cells.title.sub).toEqual({ typed: "text", parts: ["Late after ", { typed: "date", date: "2026-12-21", style: "day" }, " · due ", { typed: "date", date: "2026-12-01", style: "day" }, " · Payable · Paid automatically · Maple Street mortgage"] });
 	// The drawer says what is outstanding until when, and what World's schedule says about paying it.
 	expect(dec.pane.find((n: any) => n.type === "stats").items[0]).toEqual({ label: "Outstanding", value: "$2,150.00", hint: "Late after Dec 21, 2026" });
-	expect(nov.pane.find((n: any) => n.type === "stats").items[0]).toMatchObject({ hint: "48 days overdue", tone: "danger" });
+	expect(nov.pane.find((n: any) => n.type === "stats").items[0]).toMatchObject({ hint: "28 days overdue", tone: "danger" });
 	expect(listOf(dec.pane, "From World")).toEqual([
 		{ id: "term", title: "Payment · Maple Street mortgage", subtitle: "Commitment schedule", icon: "repeat" },
 		{ id: "autopay", title: "Paid automatically", subtitle: "You still confirm the payment here.", icon: "zap" },
@@ -1456,7 +1456,8 @@ test("a schedule's grace days and autopay: due and not late on the row, Paid aut
 	await host.open(O);
 	await host.idle();
 	expect(plain(owed()[1])).toMatchObject({ due: "Dec 1", status: "Overdue" });
-	expect(sub(owed()[1].cells.title)).toBe("Payable · 21 days overdue · Paid automatically · Maple Street mortgage");
+	// Its days overdue count from the last of its days of grace, Dec 21.
+	expect(sub(owed()[1].cells.title)).toBe("Payable · 1 day overdue · Paid automatically · Maple Street mortgage");
 	expect(owed()[1].facts).toEqual({ scheduled: true, autopay: true });
 });
 
@@ -1500,7 +1501,7 @@ test("Settle and split: a loan payment settles its obligation and divides into i
 	// …and says what the split would book, in figures: a month of 6.25% on the $230,996.80 the loan account owes.
 	expect(settles().children.map((n: any) => n.text)).toEqual([
 		"Looks like it pays Cedar Home Servicing · Payment, Dec 2026 (Maple Street mortgage): $2,150.00 due Dec 1.",
-		"Settle and split also divides it: interest $1,203.11 to Fees & interest, principal $496.89 to Maple Street mortgage, escrow $450.00 to Home: Rent or mortgage.",
+		"Settle and split also divides it: interest $1,203.11 to Fees & interest: Maple Street mortgage interest (new), principal $496.89 to Maple Street mortgage, escrow $450.00 to Home: Rent or mortgage.",
 	]);
 	expect(pay().facts).toMatchObject({ suggested: true, splittable: true });
 	// An agent's Settle and split says all of it before the person allows it, and changes nothing.
@@ -1512,7 +1513,7 @@ test("Settle and split: a loan payment settles its obligation and divides into i
 		subjects: [{ title: "Cedar Home Servicing · Payment, Dec 2026", context: [{ label: "Outstanding", text: "$2,150.00", icon: "banknote" }, { label: "Due", text: "Dec 1, 2026", icon: "calendar" }] }],
 		changes: [
 			{ field: "Settled with", kind: "add", to: "$2,150.00 of the Dec 1, 2026 payment from Everyday checking" },
-			{ field: "Interest", kind: "add", to: "$1,203.11 to Fees & interest" },
+			{ field: "Interest", kind: "add", to: "$1,203.11 to Fees & interest: Maple Street mortgage interest (new)" },
 			{ field: "Principal", kind: "add", to: "$496.89 to Maple Street mortgage" },
 			{ field: "Escrow", kind: "add", to: "$450.00 to Home: Rent or mortgage" },
 		],
@@ -1532,12 +1533,12 @@ test("Settle and split: a loan payment settles its obligation and divides into i
 	expect(done.toasts.map((t: any) => t.text)).toEqual(["Settled $2,150.00 of Cedar Home Servicing · Payment, Dec 2026 and split the payment"]);
 	expect(done.records!.map((r) => [r.field, r.from, r.to])).toEqual([
 		["Settles", "—", "Cedar Home Servicing · Payment, Dec 2026 $2,150.00"],
-		["Postings", "Home: Rent or mortgage $2,150.00", "Fees & interest $1,203.11, Maple Street mortgage $496.89, Home: Rent or mortgage $450.00"],
+		["Postings", "Home: Rent or mortgage $2,150.00", "Fees & interest: Maple Street mortgage interest $1,203.11, Maple Street mortgage $496.89, Home: Rent or mortgage $450.00"],
 	]);
 	const after = state();
 	expect(after).toEqual({
 		// Balanced: the cash posting as it was, interest and escrow as expenses, principal a transfer that takes the loan down.
-		postings: [[1, "Everyday checking", -215_000], [3, "Fees & interest", 120_311], [4, "Maple Street mortgage", 49_689], [2, "Home: Rent or mortgage", 45_000]],
+		postings: [[1, "Everyday checking", -215_000], [3, "Fees & interest: Maple Street mortgage interest", 120_311], [4, "Maple Street mortgage", 49_689], [2, "Home: Rent or mortgage", 45_000]],
 		settled: [215_000],
 		loan: -23_099_680 + 49_689,
 		// Its expenses are for the house, under the mortgage.
@@ -1546,7 +1547,7 @@ test("Settle and split: a loan payment settles its obligation and divides into i
 	expect(after.postings.reduce((t, p) => t + (p[2] as number), 0)).toBe(0);
 	// The drawer shows an ordinary split the person can edit, and the settlement; nothing is left to suggest.
 	expect(listOf(pay().pane, "Postings").map((i: any) => [i.title, i.subtitle, i.meta])).toEqual([
-		["Fees & interest", "Interest · 12 Maple Street · Maple Street mortgage", "-$1,203.11"],
+		["Fees & interest: Maple Street mortgage interest", "Interest · 12 Maple Street · Maple Street mortgage", "-$1,203.11"],
 		["Financial account: Maple Street mortgage", "Principal", "-$496.89"],
 		["Home: Rent or mortgage", "Escrow · 12 Maple Street · Maple Street mortgage", "-$450.00"],
 	]);
@@ -1559,10 +1560,12 @@ test("Settle and split: a loan payment settles its obligation and divides into i
 	const [settlesRecord, postingsRecord] = done.records!;
 	const undoPostings = await host!.revert({ ...postingsRecord, name: "settle-and-split", revert: postingsRecord.revert });
 	expect(undoPostings.error).toBeUndefined();
-	expect(undoPostings.records!.map((r) => [r.field, r.from, r.to])).toEqual([["Postings", "Fees & interest $1,203.11, Maple Street mortgage $496.89, Home: Rent or mortgage $450.00", "Home: Rent or mortgage $2,150.00"]]);
+	expect(undoPostings.records!.map((r) => [r.field, r.from, r.to])).toEqual([["Postings", "Fees & interest: Maple Street mortgage interest $1,203.11, Maple Street mortgage $496.89, Home: Rent or mortgage $450.00", "Home: Rent or mortgage $2,150.00"]]);
 	const undoSettles = await host!.revert({ ...settlesRecord, name: "settle-and-split", revert: settlesRecord.revert });
 	expect(undoSettles.error).toBeUndefined();
 	expect(state()).toEqual(before);
+	// The interest ledger account it added stays, unused, for the next payment.
+	expect(withMoney((m) => m.categoryNamed("Maple Street mortgage interest")?.parent)).toBe(withMoney((m) => m.categoryNamed("Fees & interest")!.id));
 	expect(settles().actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-and-split", "settle-transaction"]);
 	// …and the revert reverts: the split and the settlement come back, attributed as they were.
 	for (const r of [...undoSettles.records!, ...undoPostings.records!]) expect((await host!.revert({ ...r, name: "settle-and-split", revert: r.revert })).error).toBeUndefined();
@@ -1592,7 +1595,7 @@ test("Settle and split follows every settlement rule: nothing to split without a
 	await host!.serviceChange("subjects", { ids: ["70"] });
 	await host!.idle();
 	expect(settles().actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-and-split", "settle-transaction"]);
-	expect(settles().children[1].text).toBe("Settle and split also divides it: interest $1,203.11 to Fees & interest, principal $446.89 to Maple Street mortgage, escrow $450.00 to Home: Rent or mortgage.");
+	expect(settles().children[1].text).toBe("Settle and split also divides it: interest $1,203.11 to Fees & interest: Maple Street mortgage interest (new), principal $446.89 to Maple Street mortgage, escrow $450.00 to Home: Rent or mortgage.");
 	expect((await host!.preview(T, "settle-and-split", { rowId: mortgagePayment().id }, { instance: AGENT })).summary!.scope).toStartWith("$50.00 stays outstanding.");
 	// The loan account is archived: nothing to transfer the principal to.
 	const loan = withMoney((m) => String(m.accountNamed("Maple Street mortgage")!.id));
@@ -1679,9 +1682,9 @@ test("the sandbox: World's sample mortgage gets its loan account and payments, t
 		["Nov 1", "-$2,150.00", "3 postings"],
 	]);
 	expect(card(rows()[0].pane, "Settles").actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-and-split", "settle-transaction"]);
-	expect(card(rows()[0].pane, "Settles").children[1].text).toStartWith("Settle and split also divides it: interest $1,333.58 to Fees & interest, principal $366.42 to Maple Street mortgage, escrow $450.00 to Home: Rent or mortgage.");
+	expect(card(rows()[0].pane, "Settles").children[1].text).toStartWith("Settle and split also divides it: interest $1,333.58 to Fees & interest: Maple Street mortgage interest, principal $366.42 to Maple Street mortgage, escrow $450.00 to Home: Rent or mortgage.");
 	expect(listOf(rows()[1].pane, "Postings").map((i: any) => [i.title, i.meta])).toEqual([
-		["Fees & interest", "-$1,335.48"],
+		["Fees & interest: Maple Street mortgage interest", "-$1,335.48"],
 		["Financial account: Maple Street mortgage", "-$364.52"],
 		["Home: Rent or mortgage", "-$450.00"],
 	]);

@@ -113,7 +113,7 @@ function summarize(env: PreviewEnv, name: string, payload: Record<string, unknow
 				...base,
 				verb: L.settleSplit,
 				icon: "split",
-				changes: [...base.changes, ...plan.parts.map((x) => ({ field: L.splitMemo[x.kind], kind: "add" as const, to: fit(`${m.moneyIn(o.chart, x.amount)} to ${splitTarget(n, x.ledger)}`) }))],
+				changes: [...base.changes, ...plan.parts.map((x) => ({ field: L.splitMemo[x.kind], kind: "add" as const, to: fit(`${m.moneyIn(o.chart, x.amount)} to ${splitTarget(n, x.ledger, plan)}`) }))],
 				scope: fit(
 					[
 						left <= 0 ? "Then nothing is outstanding: it is settled." : `${m.moneyIn(o.chart, left)} stays outstanding.`,

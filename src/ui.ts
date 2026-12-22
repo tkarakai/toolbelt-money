@@ -24,6 +24,8 @@ import {
 	moneyText,
 	monthText,
 	keptDay,
+	NEW_LEDGER,
+	lateFrom,
 	type Account,
 	type AccountKind,
 	type Chart,
@@ -289,7 +291,9 @@ export function splitOf(n: Names, e: Entry, hit: { obligation: Obligation; posti
 	return n.m.planSplit(e, hit.posting.key, hit.obligation, { arrangement: x.arrangement, rate: terms.rate, escrow: terms.escrow });
 }
 /** A ledger account as a loan payment's part names where it goes: a financial account by its name, any other by its label. */
-export const splitTarget = (n: Names, ledger: number) => n.byLedger.get(ledger)?.name ?? n.m.ledgerLabel(ledger);
+/** Where a part of a split goes: a financial account by name, else a ledger account's label; the interest ledger account a plan still has to add by its label and "(new)". */
+export const splitTarget = (n: Names, ledger: number, plan?: Pick<SplitPlan, "create">) =>
+	ledger === NEW_LEDGER && plan?.create ? `${plan.create.label} (${L.addedMark})` : (n.byLedger.get(ledger)?.name ?? n.m.ledgerLabel(ledger));
 
 /** Facts of an entry as seen. */
 export function factsOf(n: Names, s: Seen) {
@@ -448,7 +452,7 @@ function settlesCard(n: Names, s: Seen, ctx: Context, facts: ReturnType<typeof f
 			? [
 					{ type: "text", text: typed.text([`${L.suggested} ${n.m.obligationTitle(o)}${o.context !== null ? ` (${n.w.name(o.context, o.contextName)})` : ""}: `, amount(n.m.outstanding(o), n.cur(o.chart)), ` ${L.due.toLowerCase()} `, nearDay(o.due, n.today), "."]) },
 					// What Settle and split would book, in figures, before the person (or an agent) chooses it.
-					...(plan ? [{ type: "text" as const, text: typed.text([`${L.splitLead} `, ...plan.parts.flatMap((x, i) => [i ? ", " : "", `${L.splitParts[x.kind]} `, amount(x.amount, code), ` to ${splitTarget(n, x.ledger)}`]), "."]) }] : []),
+					...(plan ? [{ type: "text" as const, text: typed.text([`${L.splitLead} `, ...plan.parts.flatMap((x, i) => [i ? ", " : "", `${L.splitParts[x.kind]} `, amount(x.amount, code), ` to ${splitTarget(n, x.ledger, plan)}`]), "."]) }] : []),
 				]
 			: !list.length
 				? [{ type: "text", text: `Paid an invoice or a bill with it? Settle the ${N.obligation} here.`, tone: "muted" }]
@@ -1043,6 +1047,8 @@ export function urgencyOf(status: ObligationStatus, due: string, today: string):
 	if (status === "overdue") return "overdue";
 	return daysBetween(today, due) <= SOON_DAYS ? "soon" : "later";
 }
+/** The day an obligation's "N days overdue" counts from: its last day on time (its due day, or the last of its days of grace). */
+const onTimeUntil = (o: { late?: string; due: string }) => addDays(lateFrom(o), -1);
 /** How a due day reads beside it: "in 5 days", "today", "3 days overdue". */
 export function dueWords(due: string, today: string): string {
 	const d = daysBetween(today, due);
@@ -1076,7 +1082,7 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 				text: periodTitle(m.obligationTitle(o), occurrenceDate(o), n.today),
 				// Which way and how soon first: on a phone the Due column gives way, and this line stays.
 				// Within its days of grace the two days come first: a phone shows about thirty characters of this line.
-				sub: dotted([...(grace ? [graceWords(o.due, grace, n.today)] : []), DIRECTION_LABELS[direction], ...(owed && !grace ? [dueWords(o.due, n.today)] : []), ...(owed && o.autopay ? [L.autopay] : []), ...(o.context !== null ? [n.w.name(o.context, o.contextName)] : []), ...(n.charts.size > 1 ? [chartName(n, o.chart)] : [])]),
+				sub: dotted([...(grace ? [graceWords(o.due, grace, n.today)] : []), DIRECTION_LABELS[direction], ...(owed && !grace ? [dueWords(status === "overdue" ? onTimeUntil(o) : o.due, n.today)] : []), ...(owed && o.autopay ? [L.autopay] : []), ...(o.context !== null ? [n.w.name(o.context, o.contextName)] : []), ...(n.charts.size > 1 ? [chartName(n, o.chart)] : [])]),
 				icon: direction === "receivable" ? "arrow-down-left" : "arrow-up-right",
 				...(o.void && { tone: "muted" as const }),
 				...titleMarks(o.estimate, owed && o.autopay),
@@ -1096,7 +1102,7 @@ function obligationRow(n: Names, o: Obligation, ctx: Context, group: { id: Urgen
 			{
 				type: "stats",
 				items: [
-					{ label: L.outstanding, value: amount(outstanding, code), ...(owed && { hint: grace ? `${sentence(L.lateAfter)} ${m.day(grace)}` : dueWords(o.due, n.today) }), ...(status === "overdue" && { tone: "danger" as const }) },
+					{ label: L.outstanding, value: amount(outstanding, code), ...(owed && { hint: grace ? `${sentence(L.lateAfter)} ${m.day(grace)}` : dueWords(status === "overdue" ? onTimeUntil(o) : o.due, n.today) }), ...(status === "overdue" && { tone: "danger" as const }) },
 					{ label: N.Settlements, value: amount(settledSum, code), ...(settlements.length && { hint: plural(settlements.length, "payment") }) },
 					// Three figures don't fit a narrow drawer: adjustments only when there are any.
 					...(adjustments.length ? [{ label: N.Adjustments, value: signed(adjustments.reduce((t, a) => t + a.amount, 0), code) }] : []),

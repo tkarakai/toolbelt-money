@@ -13,7 +13,7 @@ import { OBLIGATIONS_SERVICE, SIGNAL_LIMIT, status as obligationStatus, statusFi
 import { ACCOUNTS, bindLists, COUNTERPARTIES, OBLIGATIONS, SETTINGS, surface, TRANSACTIONS, ui } from "./declared";
 import { L, N } from "./labels";
 import { repaymentOn } from "./loans";
-import { addDays, BETWEEN_CURRENCIES, currencies, currency, currencyNamed, HORIZON_DAYS, isAccountKind, isCategoryType, MAX_AMOUNT, Money, type Doc, type Entry, type Obligation, type Party, type Portion, type Posting, type SplitPlan } from "./model";
+import { addDays, BETWEEN_CURRENCIES, currencies, currency, currencyNamed, HORIZON_DAYS, isAccountKind, isCategoryType, MAX_AMOUNT, Money, NEW_LEDGER, type Doc, type Entry, type Obligation, type Party, type Portion, type Posting, type SplitPlan } from "./model";
 import { describe } from "./preview";
 import { scheduleOccurrences, type ArrangementDetail } from "./schedules";
 import { SAMPLE_ACCOUNTS, SAMPLE_ATTRIBUTIONS, SAMPLE_CHARTS, SAMPLE_CURRENCY, SAMPLE_COUNTERPARTIES, SAMPLE_MORTGAGE, SAMPLE_OBLIGATIONS, SAMPLE_RECEIPTS, SAMPLE_SPLITS, SAMPLE_TRANSACTIONS, SAMPLE_TRANSFERS } from "./sample";
@@ -191,17 +191,28 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 	/** A side's postings as a record reads: "Fees & interest $1,203.11, Maple Street mortgage $496.89". */
 	const sideWords = (x: SplitSide, chart: number) => x.postings.map((p) => `${splitTarget(names(), p.ledger)} ${m().moneyIn(chart, Math.abs(p.amount))}`).join(", ").slice(0, 200) || "—";
 
+	/** A split plan with the interest ledger account it was to add (`NEW_LEDGER`) as `id`. */
+	const withLedger = (plan: SplitPlan, id: number): SplitPlan => ({
+		...plan,
+		create: undefined,
+		parts: plan.parts.map((x) => (x.ledger === NEW_LEDGER ? { ...x, ledger: id } : x)),
+		postings: plan.postings.map((p) => (p.ledger === NEW_LEDGER ? { ...p, ledger: id } : p)),
+	});
+
 	/**
 	 * Settle and split, as one change of the books: the suggested settlement is made, the entry's
 	 * postings become the plan's, and its income and expense postings nobody attributed yet are
 	 * attributed to the obligation's arrangement and subject. Answers the settlement and the entry's
 	 * other side before and after, for the records.
 	 */
-	function settleAndSplit(e: Entry, hit: { obligation: Obligation; posting: Posting }, plan: SplitPlan) {
+	function settleAndSplit(e: Entry, hit: { obligation: Obligation; posting: Posting }, planned: SplitPlan) {
 		const o = hit.obligation;
 		const amount = Math.min(m().outstanding(o), m().capacity(e.id, hit.posting.key));
-		const was = splitSide(e, plan.posting);
+		const was = splitSide(e, planned.posting);
 		return m().store.transaction(() => {
+			// The loan's interest ledger account, added first when the chart doesn't have it yet.
+			const added = planned.create ? m().addLedger({ chart: o.chart, name: planned.create.name, type: "expense", parent: planned.create.parent }) : undefined;
+			const plan = added ? withLedger(planned, added.id) : planned;
 			const settlement = m().settle({ obligation: o.id, entry: e.id, posting: hit.posting.key, amount });
 			const attribute = m().splitToAttribute(e, plan, o);
 			m().changeEntry(e.id, { postings: plan.postings, next: plan.next });

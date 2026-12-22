@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { repaymentOn } from "../src/loans";
-import { graceUntil, Money } from "../src/model";
+import { graceUntil, Money, NEW_LEDGER, type SplitPlan } from "../src/model";
 import { lateDay, parseArrangements, scheduleOccurrences, shareOn, type ArrangementDetail, type RoleDetail } from "../src/schedules";
 import { Store } from "../src/store";
 
@@ -385,8 +385,8 @@ function borrowing(options: { category?: string | null; fields?: Record<string, 
 		const terms = repaymentOn(world, "70", "200", o.due)!;
 		return m.planSplit(e, 1, o, { arrangement: "70", rate: terms.rate!, escrow: terms.escrow });
 	};
-	const label = (ledger: number) => m.accounts().find((a) => a.ledger === ledger)?.name ?? m.ledgerLabel(ledger);
-	const parts = (p = plan()) => p?.parts.map((x) => [x.kind, label(x.ledger), x.amount]);
+	const label = (ledger: number, p?: SplitPlan) => (ledger === NEW_LEDGER && p?.create ? `${p.create.label} (new)` : (m.accounts().find((a) => a.ledger === ledger)?.name ?? m.ledgerLabel(ledger)));
+	const parts = (p = plan()) => p?.parts.map((x) => [x.kind, label(x.ledger, p), x.amount]);
 	return { chart, checking, loan, servicer, nov, dec, pay, plan, parts, label };
 }
 
@@ -395,25 +395,27 @@ test("a loan payment's plan: interest on what the loan account owed, the schedul
 	expect(b.dec).toMatchObject({ due: "2026-12-01", amount: 215_000, late: "2026-12-17", autopay: true });
 	expect(m.suggestSettlement(m.entry(b.pay.id)!)?.obligation.id).toBe(b.dec.id);
 	const plan = b.plan()!;
-	// $230,996.80 owed at 6.25%: $1,203.11 interest. Escrow stays on the entry's ledger account; interest gets its own.
-	expect(plan).toMatchObject({ entry: b.pay.id, posting: 1, owed: 23_099_680, rate: "6.25" });
+	// $230,996.80 owed at 6.25%: $1,203.11 interest. Escrow stays on the entry's ledger account; interest
+	// goes to the loan's own interest ledger account, which the chart doesn't have yet: the plan adds it under Fees & interest.
+	expect(plan).toMatchObject({ entry: b.pay.id, posting: 1, owed: 23_099_680, rate: "6.25", create: { name: "Maple Street mortgage interest", parent: m.categoryNamed("Fees & interest")!.id, label: "Fees & interest: Maple Street mortgage interest" } });
 	expect(b.parts(plan)).toEqual([
-		["interest", "Fees & interest", 120_311],
+		["interest", "Fees & interest: Maple Street mortgage interest (new)", 120_311],
 		["principal", "Maple Street mortgage", 49_689],
 		["escrow", "Home: Rent or mortgage", 45_000],
 	]);
 	// The cash posting stays as it is; the other one stays with the part on its ledger account; the entry balances.
-	expect(plan.postings.map((p) => [p.key, b.label(p.ledger), p.amount, p.memo])).toEqual([
+	expect(plan.postings.map((p) => [p.key, b.label(p.ledger, plan), p.amount, p.memo])).toEqual([
 		[1, "Everyday checking", -215_000, ""],
-		[3, "Fees & interest", 120_311, "Interest"],
+		[3, "Fees & interest: Maple Street mortgage interest (new)", 120_311, "Interest"],
 		[4, "Maple Street mortgage", 49_689, "Principal"],
 		[2, "Home: Rent or mortgage", 45_000, "Escrow"],
 	]);
 	expect(plan.postings.reduce((t, p) => t + p.amount, 0)).toBe(0);
 	expect(plan.next).toBe(5);
-	// Nothing changed by planning; applying it leaves a split the loan account takes the principal of.
+	// Nothing changed by planning; applying it (with the ledger account it adds) leaves a split the loan account takes the principal of.
 	expect(m.entry(b.pay.id)!.postings).toHaveLength(2);
-	m.changeEntry(b.pay.id, { postings: plan.postings, next: plan.next });
+	const interest = m.addLedger({ chart: b.chart, name: plan.create!.name, type: "expense", parent: plan.create!.parent });
+	m.changeEntry(b.pay.id, { postings: plan.postings.map((p) => (p.ledger === NEW_LEDGER ? { ...p, ledger: interest.id } : p)), next: plan.next });
 	expect(m.shape(m.entry(b.pay.id)!)).toBe("split");
 	expect(m.balance(b.loan.id).balance).toBe(-23_099_680 + 49_689);
 	// Once split, there is nothing left to divide.
@@ -423,29 +425,31 @@ test("a loan payment's plan: interest on what the loan account owed, the schedul
 	sync(mortgage(), b.chart);
 	const jan = m.obligations().find((o) => o.due === "2027-01-01")!;
 	const next = m.addTransaction({ account: b.checking.id, counterparty: b.servicer.id, category: m.categoryNamed("Home: Rent or mortgage")!.id, amount: -215_000, date: "2027-01-01" });
+	// The loan's interest ledger account is there now: it is used, found by its name, and nothing is added.
+	expect(b.plan(next.id, jan)!.create).toBeUndefined();
 	expect(b.parts(b.plan(next.id, jan))).toEqual([
-		["interest", "Fees & interest", 120_052],
+		["interest", "Fees & interest: Maple Street mortgage interest", 120_052],
 		["principal", "Maple Street mortgage", 49_948],
 		["escrow", "Home: Rent or mortgage", 45_000],
 	]);
 });
 
 test("where a loan payment's parts go: an escrow account linked to the arrangement, the entry's ledger account, else the chart's defaults", () => {
-	// Without escrow in the schedule, interest stays on the entry's expense ledger account.
+	// Without escrow in the schedule, interest still goes to the loan's own ledger account: the entry's only keeps escrow.
 	const plain = borrowing({ fields: { escrow: null, amount: 170_000 } });
 	const less = m.addTransaction({ account: plain.checking.id, counterparty: plain.servicer.id, category: m.categoryNamed("Home: Rent or mortgage")!.id, amount: -170_000, date: "2026-12-01" });
 	const p = plain.plan(less.id)!;
 	expect(plain.parts(p)).toEqual([
-		["interest", "Home: Rent or mortgage", 120_311],
+		["interest", "Fees & interest: Maple Street mortgage interest (new)", 120_311],
 		["principal", "Maple Street mortgage", 49_689],
 	]);
 	expect(p.postings.map((x) => x.key)).toEqual([1, 2, 3]);
-	// An asset account linked to the same arrangement is the escrow account: escrow is a transfer to it, and interest stays on the entry's ledger account.
+	// An asset account linked to the same arrangement is the escrow account: escrow is a transfer to it.
 	m.addAccount({ name: "Mortgage escrow", kind: "savings", opening: 0, opened: "2026-10-06", arrangement: "70", arrangementName: "Maple Street mortgage" });
 	m.changeObligation(plain.dec.id, { amount: 215_000 });
 	const withEscrow = m.planSplit(m.entry(plain.pay.id)!, 1, m.obligation(plain.dec.id)!, { arrangement: "70", rate: "6.25", escrow: 45_000 })!;
 	expect(plain.parts(withEscrow)).toEqual([
-		["interest", "Home: Rent or mortgage", 120_311],
+		["interest", "Fees & interest: Maple Street mortgage interest (new)", 120_311],
 		["principal", "Maple Street mortgage", 49_689],
 		["escrow", "Mortgage escrow", 45_000],
 	]);
@@ -453,18 +457,25 @@ test("where a loan payment's parts go: an escrow account linked to the arrangeme
 	expect(m.accounts().filter((a) => a.arrangement === "70").map((a) => a.kind)).toEqual(["savings", "loan"]);
 });
 
-test("a loan payment nobody categorized: escrow to Uncategorized expenses, interest to Fees & interest", () => {
+test("a loan payment nobody categorized: escrow to Uncategorized expenses, interest to the loan's own ledger account", () => {
 	const b = borrowing({ category: null });
 	expect(b.parts()).toEqual([
-		["interest", "Fees & interest", 120_311],
+		["interest", "Fees & interest: Maple Street mortgage interest (new)", 120_311],
 		["principal", "Maple Street mortgage", 49_689],
 		["escrow", "Uncategorized expenses", 45_000],
 	]);
-	// Without a ledger account named Fees & interest, interest joins it there.
+	// Without a ledger account named Fees & interest, the loan's interest ledger account is added at the top level.
 	const fees = m.categoryNamed("Fees & interest")!;
 	m.changeLedger(fees.id, { name: "Bank charges" });
+	expect(b.plan()!.create).toEqual({ name: "Maple Street mortgage interest", parent: null, label: "Maple Street mortgage interest" });
+	// One the person made, by that name, anywhere in the chart, is the one used.
+	const own = m.addLedger({ chart: b.chart, name: "maple street mortgage interest", type: "expense", parent: m.categoryNamed("Home")!.id });
+	expect(b.plan()!.create).toBeUndefined();
+	expect(b.plan()!.parts[0].ledger).toBe(own.id);
+	// Deleted again: the plan adds it once more, at the top level.
+	m.deleteLedger(own.id);
 	expect(b.parts()).toEqual([
-		["interest", "Uncategorized expenses", 120_311],
+		["interest", "Maple Street mortgage interest (new)", 120_311],
 		["principal", "Maple Street mortgage", 49_689],
 		["escrow", "Uncategorized expenses", 45_000],
 	]);

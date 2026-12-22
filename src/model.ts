@@ -8,7 +8,7 @@
 // for the person, amounts and dates in them written by the person's preferences.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { addDays, checkDate, checkNotes, currency, daysBetween, DEFAULT_CURRENCY, DEFAULT_PREFERENCES, dateText, listWords, MAX_AMOUNT, moneyText, tidyName, todayIn, type Currency, type Preferences } from "./amounts";
+import { addDays, checkDate, checkNotes, currency, daysBetween, DEFAULT_CURRENCY, DEFAULT_PREFERENCES, dateText, LIMITS, listWords, MAX_AMOUNT, moneyText, tidyName, todayIn, type Currency, type Preferences } from "./amounts";
 import { ACCOUNT_KIND_LABELS, L, LEDGER_TYPE_LABELS, N, SYSTEM_LEDGER_NAMES } from "./labels";
 import { splitPayment, type PaymentParts } from "./loans";
 import type { Occurrence } from "./schedules";
@@ -240,6 +240,11 @@ export const lateFrom = (x: { late?: string; due?: string; date?: string }) => x
  */
 export const graceUntil = (x: { late?: string; due: string }, today: string) => (x.late !== undefined && today > x.due && today < x.late ? addDays(x.late, -1) : undefined);
 
+/** The ledger id a split plan's parts and postings give the interest ledger account it is still to add (`SplitPlan.create`). */
+export const NEW_LEDGER = 0;
+/** The name of a loan's own interest ledger account: "Maple Street mortgage interest", within the name limit. */
+export const interestName = (loan: string) => `${loan.slice(0, LIMITS.name - 9).trim()} interest`;
+
 /** One part of a loan payment as "Settle and split" books it: how much, to which ledger account. */
 export type SplitPart = { kind: keyof PaymentParts; ledger: number; amount: number };
 /**
@@ -257,6 +262,11 @@ export type SplitPlan = {
 	owed: number;
 	rate: string;
 	parts: SplitPart[];
+	/**
+	 * The loan's interest ledger account when the chart doesn't have it yet: Settle and split adds it
+	 * (`name`, under `parent`), and its parts and postings name it as `NEW_LEDGER` until then.
+	 */
+	create?: { name: string; parent: number | null; label: string };
 	/** The entry's postings as they would be, and its next posting key. */
 	postings: Posting[];
 	next: number;
@@ -1885,8 +1895,11 @@ export class Money {
 	 *
 	 * - escrow goes to an asset financial account linked to the same arrangement (an escrow account
 	 *   the person keeps), else stays on the entry's ledger account (Uncategorized expenses without one);
-	 * - interest goes to the entry's ledger account when it is an expense one that escrow doesn't
-	 *   take, else to Fees & interest when the chart has it, else to Uncategorized expenses;
+	 * - interest goes to the loan's own expense ledger account, named for its financial account
+	 *   ("Maple Street mortgage interest", found by that name anywhere in the chart), so each loan's
+	 *   interest adds up on its own (a lender's yearly interest statement); when the chart has none,
+	 *   the plan adds it (`create`) under Fees & interest when that is a top-level expense one, else
+	 *   at the top level;
 	 * - principal, the rest, goes to the loan's financial account: a transfer that lowers what's owed.
 	 *
 	 * The entry's other posting keeps its key (and so its attribution) for the part that stays on its
@@ -1915,7 +1928,12 @@ export class Money {
 		const uncategorized = this.systemLedger(o.chart, "uncategorized-expense");
 		const escrowAccount = linked.find((a) => a.kind !== "loan" && accountKind(a.kind).type === "asset");
 		const escrowTo = escrowAccount?.ledger ?? category?.id ?? uncategorized.id;
-		const interestTo = category?.type === "expense" && (parts.escrow === 0 || escrowTo !== category.id) ? category.id : (this.expenseNamed(o.chart, FEES_AND_INTEREST)?.id ?? uncategorized.id);
+		const name = interestName(loan.name);
+		const own = this.expenseNamed(o.chart, name);
+		const fees = this.expenseNamed(o.chart, FEES_AND_INTEREST);
+		const parent = fees && fees.parent === null ? fees : undefined;
+		const create = own || parts.interest === 0 ? undefined : { name, parent: parent?.id ?? null, label: parent ? `${parent.name}: ${name}` : name };
+		const interestTo = own?.id ?? NEW_LEDGER;
 		const list: SplitPart[] = [
 			{ kind: "interest" as const, ledger: interestTo, amount: parts.interest },
 			{ kind: "principal" as const, ledger: loan.ledger, amount: parts.principal },
@@ -1926,7 +1944,7 @@ export class Money {
 		let next = e.next;
 		const postings: Posting[] = [cash, ...list.map((x) => (x === keeps ? { ...other, ledger: x.ledger, amount: x.amount, memo: other.memo || L.splitMemo[x.kind] } : { key: next++, ledger: x.ledger, amount: x.amount, memo: L.splitMemo[x.kind], cleared: false }))];
 		if (postings.length === 2 && postings[1].ledger === other.ledger) return undefined;
-		return { entry: e.id, posting: key, loan, owed, rate: terms.rate, parts: list, postings, next };
+		return { entry: e.id, posting: key, loan, owed, rate: terms.rate, parts: list, ...(create && { create }), postings, next };
 	}
 
 	/**
@@ -1937,7 +1955,8 @@ export class Money {
 	splitToAttribute(e: Entry, plan: SplitPlan, o: Obligation): Posting[] {
 		if (o.context === null) return [];
 		return plan.postings.filter((p) => {
-			if (p.key === plan.posting || !isCategoryType(this.ledger(p.ledger)?.type)) return false;
+			// The interest ledger account a plan still has to add is an expense one.
+			if (p.key === plan.posting || !(p.ledger === NEW_LEDGER || isCategoryType(this.ledger(p.ledger)?.type))) return false;
 			if (p.key >= e.next) return true;
 			const portions = this.portions(e.id, p.key);
 			return portions.length === 1 && portions[0].unclassified;

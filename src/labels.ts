@@ -237,11 +237,13 @@ export const L = {
 	settleSplit: "Settle and split",
 	/** Settle and split asked for a payment it can't divide by itself. */
 	noSplit: "It can't be split by itself: it needs a loan's payment (World's schedule says which loan), its interest rate in World, and a financial account of kind Loan linked to that arrangement. Settle it, and add its postings in its drawer.",
-	/** The Settles card, before what Settle and split would book: "interest $1,203.11 to Fees & interest, …". */
+	/** The Settles card, before what Settle and split would book: "interest $1,203.11 to Fees & interest: Maple Street mortgage interest, …". */
 	splitLead: "Settle and split also divides it:",
 	/** A loan payment's parts, as the Settles card and an approval name them, and as their postings' memos. */
 	splitParts: { interest: "interest", principal: "principal", escrow: "escrow" },
 	splitMemo: { interest: "Interest", principal: "Principal", escrow: "Escrow" },
+	/** After a ledger account Settle and split would add: "Fees & interest: Maple Street mortgage interest (new)". */
+	addedMark: "new",
 	/** What a schedule says about paying it (World's subjects 1.8). */
 	autopay: "Paid automatically",
 	autopayHint: "You still confirm the payment here.",
