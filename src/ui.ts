@@ -55,7 +55,7 @@ export type Flow = "out" | "in";
  * (unsigned minor units, its sign from `flow`), a category id ("" none), World ids. `flowSet`: the
  * person chose the flow, so a category no longer picks it.
  */
-export type TransactionDraft = { dialog: "transaction-new"; account: string; counterparty: string; amount: number | null; flow: Flow; flowSet: boolean; date: string; category: string; subject: string; context: string; cleared: boolean; notes: string; error?: string };
+export type TransactionDraft = { dialog: "transaction-new"; account: string; counterparty: string; amount: number | null; flow: Flow; flowSet: boolean; date: string; category: string; categorySet: boolean; subject: string; context: string; cleared: boolean; clearedSet: boolean; notes: string; error?: string };
 export type TransferDraft = { dialog: "transfer-new"; from: string; to: string; amount: number | null; date: string; notes: string; error?: string };
 /** A split's draft on the entry seen from posting `from`: Add split, or Edit split (`key`). `amount` is as booked to the split: positive is money out of the account for it. */
 export type SplitDraft = { dialog: "split-new" | "split-edit"; entry: number; from: number; key?: number; ledger: string; amount: number | null; memo: string; subject: string; context: string; portions: boolean; error?: string };
@@ -88,7 +88,21 @@ export type Draft =
 	| LedgerDraft
 	| LedgerMoveDraft;
 
-export const transactionDraft = (today: string, account = ""): TransactionDraft => ({ dialog: "transaction-new", account, counterparty: "", amount: null, flow: "out", flowSet: false, date: today, category: "", subject: "", context: "", cleared: false, notes: "" });
+export const transactionDraft = (today: string, account = ""): TransactionDraft => ({ dialog: "transaction-new", account, counterparty: "", amount: null, flow: "out", flowSet: false, date: today, category: "", categorySet: false, subject: "", context: "", cleared: false, clearedSet: false, notes: "" });
+/**
+ * A New journal entry draft with what the person hasn't set filled in: In or out by the ledger
+ * account; the ledger account by the financial account's kind (Health savings: Health), else the
+ * counterparty's default; Cleared on for an account that clears itself.
+ */
+export function withDefaults(m: Money, d: TransactionDraft): TransactionDraft {
+	const account = m.account(Number(d.account));
+	const theirs = d.counterparty ? m.counterpartyNamed(d.counterparty)?.ledger : undefined;
+	const usual = theirs != null && (!account || m.ledger(theirs)?.chart === account.chart) ? m.ledger(theirs) : undefined;
+	const chosen = d.categorySet ? (d.category ? m.ledger(Number(d.category)) : undefined) : usual;
+	const flow = d.flowSet ? d.flow : chosen?.type === "income" ? "in" : "out";
+	const category = d.categorySet ? chosen : ((account && m.suggestedCategory(account.id, flow)) ?? usual);
+	return { ...d, flow, category: category ? String(category.id) : "", cleared: d.clearedSet ? d.cleared : !!account && m.clearsItself(account.ledger) };
+}
 export const transferDraft = (today: string, from = "", to = ""): TransferDraft => ({ dialog: "transfer-new", from, to, amount: null, date: today, notes: "" });
 export const accountDraft = (today: string, chart: string): AccountDraft => ({ dialog: "account-new", name: "", kind: "checking", chart, opening: null, opened: today, arrangement: "", notes: "" });
 export const counterpartyDraft = (): CounterpartyDraft => ({ dialog: "counterparty-new", name: "", ledger: "", subject: "", notes: "" });
@@ -851,7 +865,7 @@ function recentCard(n: Names, list: Seen[], ctx: Context, title: string, empty: 
 	};
 }
 
-function accountRow(n: Names, a: Account, ctx: Context, balances: ReturnType<Money["balances"]>, total?: TypedValue): Row {
+function accountRow(n: Names, a: Account, ctx: Context, balances: ReturnType<Money["balances"]>, total?: TypedValue, sectionTotal?: TypedValue): Row {
 	const { m } = n;
 	const code = n.cur(a.chart);
 	const b = balances.get(a.id) ?? { balance: 0, cleared: 0, count: 0 };
@@ -860,7 +874,10 @@ function accountRow(n: Names, a: Account, ctx: Context, balances: ReturnType<Mon
 	const chart = n.charts.get(a.chart);
 	return ui.row("accounts", {
 		id: String(a.id),
-		group: [{ id: String(a.chart), label: chart ? (n.codes.length > 1 ? `${chart.name} · ${code}` : chart.name) : "—", icon: "book-open", ...(total && { summary: { label: L.total, value: total, column: "balance" } }) }],
+		group: [
+			{ id: String(a.chart), label: chart ? (n.codes.length > 1 ? `${chart.name} · ${code}` : chart.name) : "—", icon: "book-open", ...(total && { summary: { label: L.total, value: total, column: "balance" } }) },
+			{ id: `${a.chart}:${kind.section}`, label: ACCOUNT_KIND_SECTIONS[kind.section], ...(sectionTotal && { summary: { label: L.total, value: sectionTotal, column: "balance" } }) },
+		],
 		facts,
 		cells: {
 			name: { text: a.name, icon: kind.icon, sub: kindLabel(a.kind), ...(a.archived && { tone: "muted" as const }) },
@@ -928,6 +945,10 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 	const filtered = !!view.search.trim() || kinds.length > 0 || charts.length > 0;
 	const shownCharts = [...n.charts.values()].filter((ch) => shown.some((a) => a.chart === ch.id));
 	const chartTotal = new Map(shownCharts.map((ch) => [ch.id, amount(totals.get(ch.id)?.balance ?? 0, n.cur(ch.id))]));
+	// Each section's total in its chart: like the chart's, of all its accounts that aren't archived, whatever the filters show.
+	const sectionKey = (a: Account) => `${a.chart}:${accountKind(a.kind).section}`;
+	const sectionTotals = new Map<string, number>();
+	if (!archived) for (const a of pool) sectionTotals.set(sectionKey(a), (sectionTotals.get(sectionKey(a)) ?? 0) + (balances.get(a.id)?.balance ?? 0));
 	const summary = archived
 		? plural(shown.length, `archived ${N.account}`, `archived ${N.accounts}`)
 		: shownCharts.length === 1
@@ -949,7 +970,7 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 					{ key: "balance", title: L.balance, align: "right", width: 136, priority: 1 },
 				],
 				actions: ui.rowActions("accounts"),
-				rows: shown.map((a) => accountRow(n, a, ctx, balances, archived ? undefined : chartTotal.get(a.chart))),
+				rows: shown.map((a) => accountRow(n, a, ctx, balances, archived ? undefined : chartTotal.get(a.chart), archived ? undefined : amount(sectionTotals.get(sectionKey(a)) ?? 0, n.cur(a.chart)))),
 				empty: filtered
 					? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" }
 					: archived

@@ -851,6 +851,42 @@ test("kinds: investments and debts take their place in Accounts' order, and the 
 	]);
 });
 
+test("New journal entry starts on what the account's kind suggests; what the person sets stays", async () => {
+	await start((m) => {
+		books(m);
+		m.addAccount({ name: "Harbor HSA", kind: "hsa", opening: 90_000, opened: "2026-11-01" });
+		m.addAccount({ name: "PayPal", kind: "wallet", opened: "2026-11-01" });
+		m.addCounterparty({ name: "Fernway Consulting", ledger: m.categoryNamed("Salary")!.id });
+	});
+	const id = (name: string) => withMoney((m) => String(m.categoryNamed(name)!.id));
+	const [health, employer, salary] = ["Health", "Employer contributions", "Salary"].map(id);
+	const shown = () => fields(dialogFormOf(A));
+	const pick = (field: string, value: unknown) => draft(A, "transaction-draft", field, value);
+	await event(A, "account-transaction", { rowId: row(A, "Harbor HSA").id });
+	expect(shown()).toMatchObject({ category: health, flow: "out", cleared: false });
+	await pick("flow", "in");
+	expect(shown().category).toBe(employer);
+	// The kind goes before the counterparty's default, which returns on another account.
+	await pick("counterparty", "Fernway Consulting");
+	expect(shown().category).toBe(employer);
+	await pick("account", row(A, "PayPal").id);
+	expect(shown()).toMatchObject({ category: salary, flow: "in", cleared: true });
+	// Set by hand, none of it moves with the account.
+	await pick("category", "");
+	await pick("cleared", false);
+	await pick("account", row(A, "Harbor HSA").id);
+	await pick("account", row(A, "PayPal").id);
+	expect(shown()).toMatchObject({ category: "", flow: "in", cleared: false });
+	await event(A, "dialog-close", {});
+	await event(A, "account-transaction", { rowId: row(A, "PayPal").id });
+	await pick("amount", "12.50");
+	expect((await event(A, "save-transaction", { dialog: "transaction-new" })).error).toBeUndefined();
+	expect(plain(row(A, "PayPal"))).toMatchObject({ balance: "-$12.50", cleared: "-$12.50" });
+	// Accounts groups them by section under their chart, each with its total.
+	expect(row(A, "Harbor HSA").group.map((g: any) => g.label)).toEqual(["Personal", "Investments"]);
+	expect(row(A, "Harbor HSA").group[1].summary).toEqual({ label: "Total", value: "$900.00", column: "balance" });
+});
+
 test("Archive keeps an account out of the way; it reverts; New transaction refuses it", async () => {
 	await start(books);
 	const visa = row(A, "Visa card");

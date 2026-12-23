@@ -17,11 +17,12 @@ its **ledger accounts** (income and expense ones for what money is for, plus one
 account and a few system ones), and every **journal entry** balances in it, as in double-entry
 bookkeeping, without you having to think about debits and credits.
 
-**Financial accounts** lists your accounts, grouped by chart of accounts, each with its balance
-and its cleared balance (what the bank has shown), and each chart's total. Press **N** for a new one: its name, its kind, its chart of
-accounts, and what was in it on the day you start (negative for what you owe). Link it to its
-arrangement in World if you like. Archive (A) keeps a closed account out of the way; one without
-journal entries can be deleted. Its kind says what it is, and the Kind filter groups them:
+**Financial accounts** lists your accounts, grouped by chart of accounts and by what they are, each
+with its balance and its cleared balance (what the bank has shown), and each chart's total. Press
+**N** for a new one: its name, its kind, its chart of accounts, and what was in it on the day you
+start (negative for what you owe). Link it to its arrangement in World if you like. Archive (A)
+keeps a closed account out of the way; one without journal entries can be deleted. Its kind says
+what it is, and both this screen and its Kind filter group them:
 
 - **Cash and banking**: Checking, Savings, Cash, Digital wallet (PayPal, Venmo, a prepaid card).
 - **Investments**: Brokerage, Retirement (401(k), IRA, pension), Health savings (HSA, FSA),
@@ -34,7 +35,10 @@ grouped by month. Press **N** for a new one: the financial account, the counterp
 the day (today or earlier), the ledger account, and, if you use World, what it was for (a subject,
 such as your car) and what it was part of (a context, such as the car lease or a trip; picking an
 arrangement suggests what it is about). An amount without a sign is money out, unless its ledger
-account is income; write "+" for money in (a refund). **C** marks one cleared.
+account is income; write "+" for money in (a refund). **C** marks one cleared; on Cash and Digital
+wallet accounts they are cleared as you save them. Money out of a Health savings account starts on
+Health, and money into it or a Retirement account on Employer contributions; choose another ledger
+account if it was for something else.
 
 - **Postings**: one payment for several things (groceries and a lamp) gets a posting per ledger
   account in its drawer; part of it can go to another of your financial accounts.

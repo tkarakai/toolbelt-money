@@ -217,6 +217,45 @@ test("deleting a category moves its postings to another, or to uncategorized by 
 
 // ── financial accounts ──
 
+test("kinds: Employer contributions comes with the first account an employer pays into; suggestions follow the kind", () => {
+	const named = () => m.categories(personal()).filter((l) => l.name === "Employer contributions");
+	const checking = m.addAccount({ name: "Everyday checking", opened: "2026-11-01" });
+	expect(named()).toEqual([]);
+	const hsa = m.addAccount({ name: "Harbor HSA", kind: "hsa", opened: "2026-11-01" });
+	const pension = m.addAccount({ name: "Acme 401(k)", kind: "retirement", opened: "2026-11-01" });
+	expect(named().map((l) => l.type)).toEqual(["income"]);
+	const suggest = (id: number) => (["out", "in"] as const).map((f) => m.suggestedCategory(id, f)?.name);
+	expect(suggest(hsa.id)).toEqual(["Health", "Employer contributions"]);
+	expect(suggest(pension.id)).toEqual([undefined, "Employer contributions"]);
+	expect(suggest(checking.id)).toEqual([undefined, undefined]);
+	// Deleted, it isn't suggested; an account that becomes such a kind brings it back.
+	m.deleteLedger(named()[0].id);
+	expect(suggest(pension.id)).toEqual([undefined, undefined]);
+	m.changeAccount(pension.id, { name: "Old 401(k)" });
+	expect(named()).toEqual([]);
+	m.changeAccount(checking.id, { kind: "hsa" });
+	expect(named()).toHaveLength(1);
+});
+
+test("Cash and Digital wallet postings are cleared as they are saved, wherever they come from", () => {
+	const checking = m.addAccount({ name: "Everyday checking", opened: "2026-11-01" });
+	const cash = m.addAccount({ name: "Pocket money", kind: "cash", opened: "2026-11-01" });
+	const paypal = m.addAccount({ name: "PayPal", kind: "wallet", opened: "2026-11-01" });
+	const cleared = (e: { postings: { ledger: number; cleared: boolean }[] }) => e.postings.map((p) => [m.ledger(p.ledger)!.name, p.cleared]);
+	const e = m.addTransaction({ account: cash.id, amount: -500 });
+	expect(e.postings.map((p) => p.cleared)).toEqual([true, false]);
+	expect(m.addTransaction({ account: cash.id, amount: -500, cleared: false }).postings[0].cleared).toBe(false);
+	const t = m.addTransfer({ from: checking.id, to: cash.id, amount: 6_000 });
+	expect(cleared(t)).toEqual([["Everyday checking", false], ["Pocket money", true]]);
+	expect(cleared(m.changeTransfer(t.id, { from: paypal.id, to: checking.id })!.after)).toEqual([["PayPal", true], ["Everyday checking", false]]);
+	// Moved to a bank's account, the bank hasn't shown it; a posting the person cleared stays so.
+	expect(m.setAccount(e.id, 1, checking.id)!.after.postings[0].cleared).toBe(false);
+	m.setCleared(e.id, 1, true);
+	expect(m.changeEntry(e.id, { notes: "x" })!.after.postings[0].cleared).toBe(true);
+	const split = m.addSplit(m.addTransaction({ account: checking.id, amount: -5_000 }).id, 1, { ledger: cash.ledger, amount: 2_000 })!.after;
+	expect(split.postings.at(-1)).toMatchObject({ ledger: cash.ledger, cleared: true });
+});
+
 test("a financial account is metadata on its asset or liability ledger account, with a balanced opening entry", () => {
 	const a = checking();
 	expect(a).toMatchObject({ name: "Everyday checking", kind: "checking", opened: "2026-11-01", chart: personal(), archived: false });

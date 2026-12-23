@@ -37,6 +37,7 @@ import {
 	transactionsPage,
 	transactionTitle,
 	transferDraft,
+	withDefaults,
 	type Draft,
 	type Names,
 	type Skipped,
@@ -607,36 +608,31 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					const what = d.dialog === "transaction-new" || d.dialog === "transfer-new" ? `No open ${N.account} is in ${picked}` : `No ${N.chart} keeps its books in ${picked}`;
 					if (d.dialog === "transaction-new" || d.dialog === "transfer-new" || d.dialog === "obligation-new" || d.dialog === "account-new") throw new InvalidInput(`${what}: ${label.toLowerCase()} stays in ${code}.`);
 				} else {
-					set(moved);
+					set(d.dialog === "transaction-new" ? withDefaults(m(), { ...d, ...moved }) : moved);
 					ctx.invalidate();
 					return;
 				}
 			}
 			const minor = moneyFrom(value, code, label, picked);
-			if (d.dialog === "transaction-new") set({ amount: minor === null ? null : Math.abs(minor), ...(minor !== null && minor < 0 && { flow: "out", flowSet: true }), ...(minor !== null && minor > 0 && plusWritten(value) && { flow: "in", flowSet: true }) });
+			if (d.dialog === "transaction-new") set(withDefaults(m(), { ...d, amount: minor === null ? null : Math.abs(minor), ...(minor !== null && minor < 0 && { flow: "out", flowSet: true }), ...(minor !== null && minor > 0 && plusWritten(value) && { flow: "in", flowSet: true }) }));
 			else if (d.dialog === "transfer-new" || d.dialog === "portion-edit" || d.dialog === "portion-split" || d.dialog === "settle-entry" || d.dialog === "settle-obligation" || d.dialog === "obligation-new") set({ amount: minor === null ? null : Math.abs(minor) });
 			else set({ [field]: minor });
 			ctx.invalidate();
 			return;
 		}
 		if (d.dialog === "transaction-new") {
-			if (field === "counterparty") {
-				const c = m().counterpartyNamed(text(value));
-				const chart = m().account(Number(d.account))?.chart;
-				const fill = !d.category && c?.ledger != null && (chart === undefined || m().ledger(c.ledger)?.chart === chart);
-				const income = fill && m().ledger(c!.ledger!)?.type === "income";
-				set({ counterparty: text(value).replace(/\s+/g, " ").trim(), ...(fill && { category: String(c!.ledger), ...(!d.flowSet && { flow: income ? "in" : "out" }) }) });
-			} else if (field === "category") {
+			const fill = (patch: Partial<typeof d>) => set(withDefaults(m(), { ...d, ...patch }));
+			if (field === "counterparty") fill({ counterparty: text(value).replace(/\s+/g, " ").trim() });
+			else if (field === "category") {
 				const id = categoryFrom(value, m().account(Number(d.account))?.chart);
-				set({ category: id === null ? "" : String(id), ...(!d.flowSet && { flow: id !== null && m().ledger(id)?.type === "income" ? "in" : "out" }) });
+				fill({ category: id === null ? "" : String(id), categorySet: true });
 			} else if (field === "flow") {
 				if (value !== "out" && value !== "in") throw new InvalidInput("Choose money out or money in.");
-				set({ flow: value, flowSet: true });
+				fill({ flow: value, flowSet: true });
 			} else if (field === "account") {
 				const account = String(openAccountFrom(value));
-				set({ account, amount: keptAmount(d.amount, accountCode(d.account), accountCode(account)) });
-			}
-			else if (field === "cleared") set({ cleared: value === true });
+				fill({ account, amount: keptAmount(d.amount, accountCode(d.account), accountCode(account)) });
+			} else if (field === "cleared") set({ cleared: value === true, clearedSet: true });
 			else if (field === "subject" || field === "context") set(worldDraft(d, field, value));
 			else if (plain.includes(field)) set({ [field]: text(value) });
 			else return false;
@@ -762,7 +758,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				const p = t.counterparty ? counterparties.get(t.counterparty) : undefined;
 				const chartName = [...charts].find(([, id]) => id === a.chart)![0];
 				const category = t.category ? ledger(t.category, chartName) : (p?.ledger ?? null);
-				const e = mm.addTransaction({ account: a.id, counterparty: p?.id ?? null, category, amount: minor(t.amount), date: day(t.daysAgo), cleared: t.cleared ?? false, notes: t.notes ?? "" });
+				const e = mm.addTransaction({ account: a.id, counterparty: p?.id ?? null, category, amount: minor(t.amount), date: day(t.daysAgo), cleared: t.cleared, notes: t.notes ?? "" });
 				if (t.id) made.set(t.id, e.id);
 			}
 			for (const s of SAMPLE_SPLITS) {
@@ -775,7 +771,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				const to = accounts.get(t.to)!;
 				const fromChart = [...charts].find(([, id]) => id === from.chart)![0];
 				const toChart = [...charts].find(([, id]) => id === to.chart)![0];
-				mm.addTransfer({ from: from.id, to: to.id, amount: minor(t.amount), date: day(t.daysAgo), cleared: t.cleared ?? false, notes: t.notes ?? "", ...(t.fromBooked && { fromBooked: ledger(t.fromBooked, fromChart) }), ...(t.toBooked && { toBooked: ledger(t.toBooked, toChart) }) });
+				mm.addTransfer({ from: from.id, to: to.id, amount: minor(t.amount), date: day(t.daysAgo), cleared: t.cleared, notes: t.notes ?? "", ...(t.fromBooked && { fromBooked: ledger(t.fromBooked, fromChart) }), ...(t.toBooked && { toBooked: ledger(t.toBooked, toChart) }) });
 			}
 			for (const a of SAMPLE_ATTRIBUTIONS) {
 				const e = made.get(a.transaction)!;
@@ -970,9 +966,9 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					return;
 				// ── transactions ──
 				case "new-transaction":
-					return open1(transactionDraft(m().today(), startingAccount(view?.filters?.account)));
+					return open1(withDefaults(m(), transactionDraft(m().today(), startingAccount(view?.filters?.account))));
 				case "account-transaction":
-					return open1(transactionDraft(m().today(), String(accountOf(payload?.rowId).id)));
+					return open1(withDefaults(m(), transactionDraft(m().today(), String(accountOf(payload?.rowId).id))));
 				case "new-transfer": {
 					const openAccounts = m().accounts().filter((a) => !a.archived);
 					const from = startingAccount(view?.filters?.account);
