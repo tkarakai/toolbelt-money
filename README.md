@@ -30,6 +30,11 @@ what it is, and both this screen and its Kind filter group them:
 - **Other assets**: Other asset.
 - **Debt**: Credit card, Line of credit (a HELOC, an overdraft line), Loan, Mortgage, Other debt.
 
+**Update value** (V, on Brokerage, Retirement and Crypto accounts) records what the account is worth
+on a day, as its statement says: Money books the difference from its balance as a gain or loss to
+**Investment gains & losses**. Record money you paid in or took out first, as a transfer or a
+journal entry, so it doesn't count as a gain.
+
 **Journal entries** lists every entry, seen from one of its financial accounts, newest first,
 grouped by month. Press **N** for a new one: the financial account, the counterparty, the amount,
 the day (today or earlier), the ledger account, and, if you use World, what it was for (a subject,

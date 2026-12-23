@@ -156,7 +156,7 @@ test("a new Money shows empty screens, says to add an account first, and has the
 	expect(table(A).rows).toEqual([]);
 	expect(titles(S, "charts")).toEqual(["Personal"]);
 	expect(titles(S, "ledgers").slice(0, 5)).toEqual(["Uncategorized income", "Salary", "Interest", "Gifts received", "Other income"]);
-	expect(tree(S).summary).toBe("1 chart of accounts in USD · 29 ledger accounts");
+	expect(tree(S).summary).toBe("1 chart of accounts in USD · 30 ledger accounts");
 });
 
 test("transactions list newest first, grouped by month, with signed amounts and their drawer", async () => {
@@ -887,6 +887,41 @@ test("New journal entry starts on what the account's kind suggests; what the per
 	expect(row(A, "Harbor HSA").group[1].summary).toEqual({ label: "Total", value: "$900.00", column: "balance" });
 });
 
+test("Update value: on investment accounts, says what it will book as the value is typed, and records the gain", async () => {
+	await start((m) => {
+		books(m);
+		m.addAccount({ name: "Index fund", kind: "brokerage", opening: 1_000_000, opened: "2026-11-01" });
+	});
+	const fund = row(A, "Index fund");
+	expect(fund.facts).toMatchObject({ valued: true });
+	expect(row(A, "Visa card").facts.valued).toBeUndefined();
+	await event(A, "update-value", { rowId: fund.id });
+	const pick = (field: string, value: unknown) => draft(A, "value-draft", field, value);
+	expect(tree(A).dialog.description).toContain("Index fund is at $10,000.00 on");
+	await pick("amount", "10,450.00");
+	expect(tree(A).dialog.description).toBe("From $10,000.00: a gain of $450.00, booked to Investment gains & losses.");
+	await pick("amount", "0");
+	expect(tree(A).dialog.description).toBe("From $10,000.00: a loss of $10,000.00, booked to Investment gains & losses.");
+	await pick("amount", "10000");
+	expect((await event(A, "save-value", { dialog: "account-value" })).error).toContain("there's nothing to record");
+	await pick("amount", "9,800.50");
+	const made = await event(A, "save-value", { dialog: "account-value" });
+	expect(made.error).toBeUndefined();
+	expect(plain(row(A, "Index fund"))).toMatchObject({ balance: "$9,800.50", cleared: "$9,800.50" });
+	// The register titles it, and it isn't waiting to be classified.
+	expect(titles(T)).toContain("Value update");
+	await host!.setView(T, PERSON, { filters: { attribution: ["unclassified"] } });
+	expect(titles(T)).not.toContain("Value update");
+	// An agent's approval says from what to what.
+	await host!.open(A, AGENT);
+	const agent = { instance: AGENT, origin: "agent", agent: "Claude Code" } as const;
+	await host!.event(A, "update-value", { rowId: fund.id }, agent);
+	await host!.event(A, "field", { form: "value-draft", field: "amount", value: "10000.50 USD" }, agent);
+	expect(await host!.preview(A, "save-value", { dialog: "account-value" }, { instance: AGENT })).toMatchObject({
+		summary: { verb: "Update value", subjects: [{ title: "Index fund" }], changes: [{ field: "Value", from: "$9,800.50", to: "$10,000.50" }, { field: "Change", to: "+$200.00" }] },
+	});
+});
+
 test("Archive keeps an account out of the way; it reverts; New transaction refuses it", async () => {
 	await start(books);
 	const visa = row(A, "Visa card");
@@ -968,7 +1003,7 @@ test("Settings: each chart of accounts has its currency, the person's for a new 
 	await event(S, "edit-chart", { rowId: rentals().id });
 	expect((await draft(S, "chart-draft", "currency", "dollars")).error).toContain("isn't a currency ToolBelt knows");
 	await event(S, "dialog-close", {});
-	expect(tree(S).summary).toBe("2 charts of accounts in USD and JPY · 43 ledger accounts");
+	expect(tree(S).summary).toBe("2 charts of accounts in USD and JPY · 45 ledger accounts");
 });
 
 test("the person's region writes every amount and date on every screen; the currency gives its symbol; typed amounts are read their way", async () => {

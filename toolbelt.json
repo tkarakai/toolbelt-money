@@ -75,7 +75,10 @@
     ]
   },
   "data": {
-    "schema": 1
+    "schema": 2
+  },
+  "migration": {
+    "entry": "migrate.js"
   },
   "screens": [
     {

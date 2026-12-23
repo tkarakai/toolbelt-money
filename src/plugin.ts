@@ -390,6 +390,8 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				const e = m().entry(d.entry);
 				return ledgerCode(e ? m().cashPostings(e)[0]?.posting.ledger : undefined);
 			}
+			case "account-value":
+				return accountCode(String(d.account));
 			case "settle-obligation":
 			case "adjustment-new":
 				return m().chartCurrency(m().obligation(d.obligation)?.chart ?? -1).code;
@@ -665,7 +667,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		} else if (d.dialog === "settle-obligation") {
 			if (field === "posting") set({ posting: text(value) });
 			else return false;
-		} else if (d.dialog === "document-new" || d.dialog === "document-edit" || d.dialog === "adjustment-new") {
+		} else if (d.dialog === "document-new" || d.dialog === "document-edit" || d.dialog === "adjustment-new" || d.dialog === "account-value") {
 			if (plain.includes(field)) set({ [field]: text(value) });
 			else return false;
 		} else if (d.dialog === "account-new") {
@@ -864,7 +866,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					return cats.map((l) => ({ id: String(l.id), label: labels.get(l.id)! }));
 				},
 				groups: () => {
-					const cats = mm.categories().filter((l) => l.parent === null);
+					const cats = mm.categories().filter((l) => l.parent === null && l.system === null);
 					const labels = mm.ledgerLabels(cats);
 					return cats.map((l) => ({ id: String(l.id), label: labels.get(l.id)! }));
 				},
@@ -969,6 +971,18 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					return open1(withDefaults(m(), transactionDraft(m().today(), startingAccount(view?.filters?.account))));
 				case "account-transaction":
 					return open1(withDefaults(m(), transactionDraft(m().today(), String(accountOf(payload?.rowId).id))));
+				case "update-value":
+					return open1({ dialog: "account-value", account: accountOf(payload?.rowId).id, amount: null, date: m().today(), notes: "" });
+				case "save-value":
+					if (drafts.get(k)?.dialog !== "account-value") return false;
+					return save(k, instance, null, ctx, (d) => {
+						if (d.dialog !== "account-value") throw new Error("unreachable");
+						// Zero is a value too: a coin worth nothing now.
+						if (d.amount === null) throw new InvalidInput("Give what it is worth.");
+						const e = m().updateValue({ account: d.account, value: d.amount, date: d.date, notes: d.notes });
+						const a = m().account(d.account)!;
+						return { id: e.id, title: `${L.valueUpdate} ${a.name} ${m().moneyIn(a.chart, e.postings[0].amount, true)}` };
+					});
 				case "new-transfer": {
 					const openAccounts = m().accounts().filter((a) => !a.archived);
 					const from = startingAccount(view?.filters?.account);

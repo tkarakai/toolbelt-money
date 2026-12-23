@@ -44,6 +44,7 @@ import {
 	type ScheduleTerms,
 	type SplitPlan,
 } from "./model";
+import { Invalid } from "./store";
 import type { World } from "./world";
 
 // ── drafts ──────────────────────────────────────────────────────────────
@@ -66,6 +67,7 @@ export type SettleObligationDraft = { dialog: "settle-obligation"; obligation: n
 /** Add receipt or Add document (on an entry or an obligation), or Edit (with the document's id). */
 export type DocumentDraft = { dialog: "document-new" | "document-edit"; entry?: number; obligation?: number; document?: number; path: string; title: string; notes: string; error?: string };
 export type AccountDraft = { dialog: "account-new"; name: string; kind: AccountKind; chart: string; opening: number | null; opened: string; arrangement: string; notes: string; error?: string };
+export type ValueDraft = { dialog: "account-value"; account: number; amount: number | null; date: string; notes: string; error?: string };
 export type CounterpartyDraft = { dialog: "counterparty-new"; name: string; ledger: string; subject: string; notes: string; error?: string };
 export type ObligationDraft = { dialog: "obligation-new"; direction: "receivable" | "payable"; chart: string; counterparty: string; reference: string; amount: number | null; due: string; context: string; notes: string; error?: string };
 export type AdjustmentDraft = { dialog: "adjustment-new"; obligation: number; amount: number | null; date: string; reason: string; error?: string };
@@ -81,6 +83,7 @@ export type Draft =
 	| SettleObligationDraft
 	| DocumentDraft
 	| AccountDraft
+	| ValueDraft
 	| CounterpartyDraft
 	| ObligationDraft
 	| AdjustmentDraft
@@ -270,6 +273,7 @@ export function transactionTitle(n: Names, s: Seen): string {
 		const name = other?.account.name ?? "—";
 		return s.posting.amount < 0 ? L.transferTo(name) : L.transferFrom(name);
 	}
+	if (n.m.isValueUpdate(s.entry)) return L.valueUpdate;
 	return s.entry.counterparty !== null ? (n.counterparties.get(s.entry.counterparty)?.name ?? L.noCounterparty) : L.noCounterparty;
 }
 
@@ -931,6 +935,31 @@ function kindOptions(pool: Account[], ctx: Context) {
 	return Object.fromEntries(ACCOUNT_KINDS.map((k) => [k.value, { count: count(k.value), section: ACCOUNT_KIND_SECTIONS[k.section] }]));
 }
 
+/** What Update value's Save would book, or why it can't, in words. */
+function valueWords(d: ValueDraft, n: Names): string {
+	const a = n.accounts.get(d.account);
+	if (!a) return "";
+	try {
+		if (d.amount === null) return `${a.name} is at ${n.m.moneyIn(a.chart, n.m.valueChange(a.id, 0, d.date).before)} on ${n.m.day(d.date)}. Give what it is worth: the difference is a gain or a loss.`;
+		const { before, change } = n.m.valueChange(a.id, d.amount, d.date);
+		if (!change) return `${a.name} is at ${n.m.moneyIn(a.chart, before)} already: there's nothing to record.`;
+		return `From ${n.m.moneyIn(a.chart, before)}: a ${change > 0 ? "gain" : "loss"} of ${n.m.moneyIn(a.chart, Math.abs(change))}, booked to ${n.m.systemLedger(a.chart, "gains").name}.`;
+	} catch (e) {
+		if (e instanceof Invalid) return e.message;
+		throw e;
+	}
+}
+
+function valueDialog(d: ValueDraft, n: Names) {
+	const code = n.cur(n.accounts.get(d.account)?.chart ?? 0);
+	const words = valueWords(d, n);
+	return ui.dialog("account-value", {
+		submit: { label: L.save },
+		description: words,
+		children: [...(d.error === words ? [] : errorText(d.error)), ui.form("value-draft", { values: { amount: moneyValue(d.amount, code), date: d.date, notes: d.notes }, fields: { amount: { currency: code, autofocus: true }, notes: { markdown: true } } })],
+	});
+}
+
 export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | undefined): Node {
 	const { m } = n;
 	const all = [...n.accounts.values()];
@@ -979,6 +1008,7 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 			},
 		],
 		...(draft?.dialog === "account-new" && { dialog: accountDialog(draft, n) }),
+		...(draft?.dialog === "account-value" && { dialog: valueDialog(draft, n) }),
 		...(draft?.dialog === "transaction-new" && { dialog: transactionDialog(draft, n) }),
 	};
 }

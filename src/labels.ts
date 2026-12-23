@@ -112,6 +112,7 @@ export const SYSTEM_LEDGER_NAMES = {
 	between: "Between charts",
 	"uncategorized-income": "Uncategorized income",
 	"uncategorized-expense": "Uncategorized expenses",
+	gains: "Investment gains & losses",
 } as const;
 
 /** The labels of fields, columns and actions. */
@@ -197,6 +198,11 @@ export const L = {
 	archiveFilter: "Archive",
 	archivedOption: "Archived",
 	accountTransaction: `New ${N.entry}`,
+	updateValue: "Update value",
+	/** An entry Update value made, as the register titles it. */
+	valueUpdate: "Value update",
+	newValue: "Value",
+	valueChange: "Change",
 	total: "Total",
 	// Counterparties
 	newCounterparty: `New ${N.counterparty}`,
