@@ -688,9 +688,14 @@ sits with what is due in the next 7 days.
 Financial accounts; Edit, Move up and down, Delete; New chart of accounts: Name ("What Money calls
 these books"), Reporting entity from World, Entity's name (only while no entity is chosen from
 World: whose books, by name), Currency, which the dialog leaves out once it is fixed) and the **Ledger
-accounts** card (table `ledgers`, grouped by chart and type: Ledger account, Parent account, Used;
+accounts** card (table `ledgers`, grouped by chart and type, those under a parent account nested in
+its row (`children`, open) so they are indented under it: Ledger account, Parent account, Used;
 Move up and down among siblings, Delete (at once when unused, else `ledger-delete`, which
 asks where its postings go); New ledger account: Chart of accounts, Name, Type, Parent account).
+Each Income and Expenses group header has a + (`groupAdd`, `ui.group-add`, optional) that sends
+New ledger account with the header's key (`<chart>:<type>`), so the dialog opens on that chart and
+type; the asset, liability and equity groups have none (`add: false`): their ledger accounts come
+with financial accounts and charts.
 A ledger account's drawer (form `ledger`, saved as it changes) has its Name, Type (top-level only:
 one under a parent account has its type, fact `grouped`) and Parent account (not for one with
 others under it, fact `holds`), what it is and how

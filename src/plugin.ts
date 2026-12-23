@@ -434,6 +434,16 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		if (a.archived) throw new InvalidInput(`${a.name} is archived: choose an open ${N.account}, or unarchive it first.`);
 		return a.id;
 	}
+	/** The chart and type a ledger accounts group header stands for (`<chart>:<type>`), from a `groupAdd`'s header keys. */
+	function ledgerGroup(groups: unknown): { chart: number; type: "income" | "expense" } | undefined {
+		if (!Array.isArray(groups)) return undefined;
+		for (const key of [...groups].reverse()) {
+			const [chart, type] = String(key).split(":");
+			if (m().chart(Number(chart)) && isCategoryType(type)) return { chart: Number(chart), type };
+		}
+		return undefined;
+	}
+
 	function chartFrom(value: unknown): number {
 		const id = idOrNull(value);
 		if (id !== null && m().chart(id)) return id;
@@ -1366,8 +1376,11 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					return;
 				}
 				// ── settings: ledger accounts ──
-				case "new-ledger":
-					return open1({ dialog: "ledger", chart: String(m().charts()[0].id), name: "", type: "expense", parent: "" });
+				case "new-ledger": {
+					// From a group header's + (`groupAdd`), its chart and type fill the dialog in.
+					const at = ledgerGroup(payload?.groups);
+					return open1({ dialog: "ledger", chart: String(at?.chart ?? m().charts()[0].id), name: "", type: at?.type ?? "expense", parent: "" });
+				}
 				case "save-ledger": {
 					const d = drafts.get(k);
 					if (d?.dialog !== "ledger") return false;

@@ -40,7 +40,8 @@
       "preferences",
       "ui.segmented-field",
       "ui.date-styles",
-      "ui.section-button-label"
+      "ui.section-button-label",
+      "ui.group-add"
     ]
   },
   "services": {

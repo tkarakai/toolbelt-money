@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Add from a group's header.** In Settings, the Income and Expenses groups of Ledger accounts have a + on their header: it opens New ledger account on that chart of accounts and type. Needs ToolBelt with `ui.group-add`; older hosts show the card's New ledger account only.
+- **Ledger accounts under a parent account are indented under it** in Settings, in their parent's row, which opens and closes them.
+- **New chart of accounts** is the Charts of accounts card's primary button.
 
 ## 0.4.0 — 2026-12-22
 - **Ledger accounts have a drawer.** Selecting a ledger account in Settings opens its drawer, where its name, type and parent account save as they change, with what it is, how often it is used and its history. It replaces the Edit dialog. System ledger accounts and financial accounts' own are only renamed there; renaming a financial account's renames the account.
