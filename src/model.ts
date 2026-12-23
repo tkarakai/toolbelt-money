@@ -86,6 +86,10 @@ export const DEFAULT_BUSINESS_CATEGORIES: { type: "income" | "expense"; name: st
 export const BETWEEN_CURRENCIES = "Moving money between currencies comes later";
 /** The expense ledger account a loan payment's interest goes to, when a chart has one by this name. */
 export const FEES_AND_INTEREST = "Fees & interest";
+/** The expense ledger account money out of a Health savings account starts on, when its chart has one by this name. */
+export const HEALTH = "Health";
+/** The income ledger account money into a Retirement or Health savings account starts on: made in a chart with its first such account. */
+export const EMPLOYER_CONTRIBUTIONS = "Employer contributions";
 /** The person's chart, made once: its name and the reporting entity's name without World. */
 export const PERSONAL_CHART = { name: "Personal", entityName: "Me" };
 
@@ -110,6 +114,10 @@ export const ACCOUNT_KINDS: { value: AccountKind; icon: string; type: "asset" | 
 	{ value: "mortgage", icon: "house", type: "liability", section: "debt" },
 	{ value: "other-debt", icon: "scroll-text", type: "liability", section: "debt" },
 ];
+/** The kinds an employer may pay into: money in starts on Employer contributions. */
+const takesContributions = (k: AccountKind) => k === "retirement" || k === "hsa";
+/** The kinds no bank statement confirms: what is booked on them is cleared as it is saved. */
+const clearsItself = (k: AccountKind | undefined) => k === "cash" || k === "wallet";
 /** The kinds a loan's repayment is booked to: Settle and split pays down one of these. */
 export const isLoanKind = (k: AccountKind) => k === "loan" || k === "mortgage";
 export const isAccountKind = (v: unknown): v is AccountKind => ACCOUNT_KINDS.some((t) => t.value === v);
@@ -736,8 +744,38 @@ export class Money {
 			const ledger = this.store.add<LedgerState>(LEDGER, { ...(this.checkLedger(null, { chart, name, type: accountKind(kind).type, parent: null }) as LedgerState), order, system: null }, this.now());
 			const a = this.store.add<AccountState>(ACCOUNT, { ledger: ledger.id, kind, opened, arrangement: f.arrangement ?? null, arrangementName: f.arrangementName ?? "", notes: f.notes ?? "", archived: false }, this.now(), opened);
 			if (opening) this.writeOpening(a.id, opening);
+			this.ensureContributions(chart, kind);
 			return this.account(a.id)!;
 		});
+	}
+
+	/** Gives a chart its Employer contributions (income) when an account an employer may pay into comes to it; one there by that name, of any type, stays as it is. */
+	private ensureContributions(chart: number, kind: AccountKind) {
+		if (!takesContributions(kind) || this.ledgers(chart).some((l) => l.name.toLowerCase() === EMPLOYER_CONTRIBUTIONS.toLowerCase())) return;
+		this.addLedger({ chart, name: EMPLOYER_CONTRIBUTIONS, type: "income" });
+	}
+
+	/**
+	 * The category a new entry on a financial account starts on for its kind: Health for money out
+	 * of Health savings, Employer contributions for money into it or Retirement. Undefined for other
+	 * kinds, and when the chart has none by that name.
+	 */
+	suggestedCategory(account: number, flow: "in" | "out"): Ledger | undefined {
+		const a = this.account(account);
+		if (!a) return undefined;
+		if (flow === "in") return takesContributions(a.kind) ? this.categoryByName(a.chart, "income", EMPLOYER_CONTRIBUTIONS) : undefined;
+		return a.kind === "hsa" ? this.categoryByName(a.chart, "expense", HEALTH) : undefined;
+	}
+
+	/** Whether what is booked on a ledger account is cleared as it is saved: a Cash or Digital wallet account's. */
+	clearsItself(ledger: number): boolean {
+		return clearsItself(this.accountOfLedger(ledger)?.kind);
+	}
+
+	/** Whether a posting moved from one ledger account to another is cleared: always where it clears itself, not when it only was for that, else as before. */
+	private clearedAfterMove(p: Posting, to: number): boolean {
+		if (p.ledger === to) return p.cleared;
+		return this.clearsItself(to) || (p.cleared && !this.clearsItself(p.ledger));
 	}
 
 	/** A financial account's opening entry, if its opening balance isn't zero. */
@@ -806,6 +844,9 @@ export class Money {
 				this.store.change<LedgerState>(LEDGER, before.ledger, ledgerPatch, this.now());
 			}
 			this.store.change<AccountState>(ACCOUNT, id, f, this.now(), f.opened ?? null);
+			const kind = f.kind ?? before.kind;
+			const chart = ledgerPatch.chart ?? before.chart;
+			if (kind !== before.kind || chart !== before.chart) this.ensureContributions(chart, kind);
 			const opening = patch.opening ?? this.opening(id);
 			if (patch.opening !== undefined || f.opened !== undefined || ledgerPatch.chart !== undefined) this.writeOpening(id, opening);
 			const after = this.account(id)!;
@@ -1018,13 +1059,13 @@ export class Money {
 		if (e.opening === null && !e.postings.some((p) => byLedger.has(p.ledger))) throw new Invalid(`A ${N.entry} moves money in or out of one of your ${N.accounts}.`);
 	}
 
-	/** Adds an entry from its postings (keys are given in order). */
+	/** Adds an entry from its postings (keys are given in order); one that doesn't say whether it is cleared is when its account clears itself. */
 	addEntry(f: { date?: string; counterparty?: number | null; notes?: string; postings: { ledger: number; amount: number; memo?: string; cleared?: boolean }[] }): Entry {
 		const e: EntryState = {
 			date: f.date || this.today(),
 			counterparty: f.counterparty ?? null,
 			notes: f.notes ?? "",
-			postings: f.postings.map((p, i) => ({ key: i + 1, ledger: p.ledger, amount: p.amount, memo: p.memo ?? "", cleared: p.cleared ?? false })),
+			postings: f.postings.map((p, i) => ({ key: i + 1, ledger: p.ledger, amount: p.amount, memo: p.memo ?? "", cleared: p.cleared ?? this.clearsItself(p.ledger) })),
 			opening: null,
 			next: f.postings.length + 1,
 		};
@@ -1205,7 +1246,7 @@ export class Money {
 		const chart = this.ledger(p.ledger)!.chart;
 		if (a.chart !== chart) throw new Invalid(`${a.name} is in ${this.chart(a.chart)?.name}: a ${N.entry} moves to a ${N.account} of the same ${N.chart}.`);
 		if (e.postings.some((x) => x.key !== key && x.ledger === a.ledger)) throw new Invalid(`A transfer moves money between two ${N.accounts}: choose another one.`);
-		return this.changeEntry(id, { postings: e.postings.map((x) => (x.key === key ? { ...x, ledger: a.ledger } : x)) });
+		return this.changeEntry(id, { postings: e.postings.map((x) => (x.key === key ? { ...x, ledger: a.ledger, cleared: this.clearedAfterMove(x, a.ledger) } : x)) });
 	}
 
 	setCleared(id: number, key: number, cleared: boolean) {
@@ -1237,8 +1278,8 @@ export class Money {
 		const isCross = from.chart !== to.chart;
 		let next = e.next;
 		const postings: Posting[] = [
-			{ ...out.posting, ledger: from.ledger, amount: -amount },
-			{ ...into.posting, ledger: to.ledger, amount },
+			{ ...out.posting, ledger: from.ledger, amount: -amount, cleared: this.clearedAfterMove(out.posting, from.ledger) },
+			{ ...into.posting, ledger: to.ledger, amount, cleared: this.clearedAfterMove(into.posting, to.ledger) },
 		];
 		if (isCross) {
 			// Each chart keeps what it booked it as, while it stays that chart's; else Between charts.
@@ -1261,7 +1302,7 @@ export class Money {
 		if (chart === undefined) throw new Invalid(`That ${N.ledger} is no longer here.`);
 		const postings = e.postings.map((x) => (x.key === from ? { ...x, amount: x.amount - f.amount } : x));
 		if (postings.find((x) => x.key === from)!.amount === 0) throw new Invalid(`That would take ${this.accountOfLedger(p.ledger)?.name ?? `the ${N.account}`} to zero: change the amount, or the other ${N.postings}.`);
-		return this.changeEntry(id, { postings: [...postings, { key: e.next, ledger: f.ledger, amount: f.amount, memo: f.memo ?? "", cleared: false }], next: e.next + 1 });
+		return this.changeEntry(id, { postings: [...postings, { key: e.next, ledger: f.ledger, amount: f.amount, memo: f.memo ?? "", cleared: this.clearsItself(f.ledger) }], next: e.next + 1 });
 	}
 
 	/** Checks a split's ledger account: a category or another financial account, of the chart the entry is seen from. */
@@ -1289,7 +1330,7 @@ export class Money {
 		}
 		if (patch.memo !== undefined && patch.memo.length > 1000) throw new Invalid("A memo can be at most 1,000 characters.");
 		const diff = (patch.amount ?? s.amount) - s.amount;
-		const postings = e.postings.map((x) => (x.key === key ? { ...x, ...patch } : x.key === from ? { ...x, amount: x.amount - diff } : x));
+		const postings = e.postings.map((x) => (x.key === key ? { ...x, ...patch, cleared: this.clearedAfterMove(x, patch.ledger ?? x.ledger) } : x.key === from ? { ...x, amount: x.amount - diff } : x));
 		if (postings.find((x) => x.key === from)!.amount === 0) throw new Invalid(`That would take ${this.accountOfLedger(p.ledger)?.name ?? `the ${N.account}`} to zero.`);
 		return this.changeEntry(id, { postings });
 	}
@@ -1891,7 +1932,11 @@ export class Money {
 
 	/** A chart's expense ledger account by its own name, such as Fees & interest; undefined when the chart has none. */
 	private expenseNamed(chart: number, name: string): Ledger | undefined {
-		return this.categories(chart).find((l) => l.type === "expense" && l.name.toLowerCase() === name.toLowerCase());
+		return this.categoryByName(chart, "expense", name);
+	}
+
+	private categoryByName(chart: number, type: "income" | "expense", name: string): Ledger | undefined {
+		return this.categories(chart).find((l) => l.type === type && l.name.toLowerCase() === name.toLowerCase());
 	}
 
 	/**

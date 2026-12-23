@@ -267,7 +267,17 @@ first financial posting):
 Register edits keep entries balanced: a simple entry's category posting mirrors its amount (and
 moves between uncategorized income and expenses with its sign); a transfer's other side and
 counter-postings mirror it; in a split entry the difference goes to an uncategorized split. A
-split's amount is taken up by the posting it's seen from. `cleared` is per posting.
+split's amount is taken up by the posting it's seen from. `cleared` is per posting. No statement
+confirms a Cash or Digital wallet account (`clearsItself`), so a posting booked on one is cleared as it
+is saved unless its writer says otherwise, on either side of a transfer and in splits too; moved to
+another account it isn't cleared any more. Changing an account's kind leaves its entries as they are.
+
+A **new entry's defaults** (`withDefaults` in `src/ui.ts`) fill what the person hasn't set in the New
+journal entry dialog, again at each change: In or out by the ledger account; the ledger account by the
+financial account's kind (`suggestedCategory`), else the counterparty's default; Cleared as above.
+Money out of Health savings starts on the chart's expense account named Health; money into Health
+savings or Retirement on its income account named Employer contributions, which a chart gets with its
+first account of those kinds (`ensureContributions`). Either can be renamed or deleted: the default is then the counterparty's.
 
 ### Attribution
 
@@ -654,8 +664,8 @@ financial account first" without accounts, else what N and T do.
   **Documents** (Add document; Open, Show in Finder, Edit, Remove).
 
 **Financial accounts** (`screen:accounts`): the table `accounts`, Financial account (its kind
-under it), Cleared and Balance, grouped by chart (with its currency when charts differ), each
-chart's total in its header's Balance column; the summary counts them, with the total when one
+under it), Cleared and Balance, grouped by chart (with its currency when charts differ), then by its
+kind's section, each chart's and section's total in its header's Balance column; the summary counts them, with the total when one
 chart is in view. Filters: Chart of accounts,
 Kind (in sections with `ui.filter-sections`) and Archive (without it archived accounts are left out; with it only they show). Row actions:
 Archive (A) or Unarchive, revertible; Delete only without journal entries. The drawer: the
