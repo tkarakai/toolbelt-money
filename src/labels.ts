@@ -258,10 +258,9 @@ export const L = {
 	transaction: N.Posting,
 	// Settings
 	currency: "Currency",
-	currencyFixed: `Fixed: it has ${N.entries} or ${N.obligations}`,
 	newChart: `New ${N.chart}`,
 	newChartTitle: `New ${N.chart}`,
-	editChartTitle: "Edit {name}",
+	deleteChart: `Delete ${N.chart}`,
 	entity: N.Entity,
 	entityName: "Entity's name",
 	newLedger: `New ${N.ledger}`,

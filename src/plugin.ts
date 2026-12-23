@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { about, aboutParams, ATTRIBUTIONS, changedIds, fingerprints, IDS_LIMIT } from "./attributions";
 import { ACCOUNTS_SERVICE, ARRANGEMENTS_LIMIT, linked as linkedAccounts, linkedFingerprints, linkedParams } from "./accounts";
 import { OBLIGATIONS_SERVICE, SIGNAL_LIMIT, status as obligationStatus, statusFingerprints, statusParams } from "./obligations";
-import { ACCOUNTS, bindLists, COUNTERPARTIES, OBLIGATIONS, SETTINGS, surface, TRANSACTIONS, ui } from "./declared";
+import { ACCOUNTS, bindLists, CHARTS_SIDEBAR, COUNTERPARTIES, OBLIGATIONS, SETTINGS, surface, TRANSACTIONS, ui } from "./declared";
 import { L, N } from "./labels";
 import { repaymentOn } from "./loans";
 import { addDays, BETWEEN_CURRENCIES, currencies, currency, currencyNamed, HORIZON_DAYS, isAccountKind, isCategoryType, MAX_AMOUNT, Money, NEW_LEDGER, type Doc, type Entry, type Obligation, type Party, type Portion, type Posting, type SplitPlan } from "./model";
@@ -30,6 +30,8 @@ import {
 	obligationDraft,
 	obligationsPage,
 	seenFrom,
+	chosenChart,
+	entityWords,
 	settingsPage,
 	splitOf,
 	splitTarget,
@@ -852,7 +854,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			[surface(ACCOUNTS)]: { search: true, filters: { chart: [], kind: [], archived: [] } },
 			[surface(COUNTERPARTIES)]: { search: true },
 			[surface(OBLIGATIONS)]: { search: true, filters: { status: [], direction: [], chart: [] } },
-			[surface(SETTINGS)]: {},
+			[surface(SETTINGS)]: { sidebar: { [CHARTS_SIDEBAR]: null } },
 		},
 		start(ctx) {
 			context = ctx;
@@ -952,7 +954,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			[surface(ACCOUNTS)]: (ctx, view) => (touch(ctx), accountsPage(names(), view, ctx, drafts.get(key(surface(ACCOUNTS), view.instance)))),
 			[surface(COUNTERPARTIES)]: (ctx, view) => (touch(ctx), counterpartiesPage(names(), view, ctx, drafts.get(key(surface(COUNTERPARTIES), view.instance)))),
 			[surface(OBLIGATIONS)]: (ctx, view) => (touch(ctx), obligationsPage(names(), view, ctx, drafts.get(key(surface(OBLIGATIONS), view.instance)))),
-			[surface(SETTINGS)]: (ctx, view) => (touch(ctx), settingsPage(names(), drafts.get(key(surface(SETTINGS), view.instance)), ctx)),
+			[surface(SETTINGS)]: (ctx, view) => (touch(ctx), settingsPage(names(), drafts.get(key(surface(SETTINGS), view.instance)), ctx, view)),
 		},
 		onClose(s, _ctx, { instance }) {
 			drafts.delete(key(s, instance));
@@ -1332,44 +1334,48 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				// ── settings: charts ──
 				case "new-chart":
 					return open1({ dialog: "chart", name: "", entity: "", entityName: "", currency: m().defaultCurrency() });
-				case "edit-chart": {
-					const ch = chartOf(payload?.rowId);
-					return open1({ dialog: "chart", id: ch.id, name: ch.name, entity: ch.entity ?? "", entityName: ch.entityName, currency: ch.currency });
-				}
 				case "save-chart": {
 					const d = drafts.get(k);
 					if (d?.dialog !== "chart") return false;
 					const f = { name: d.name, entity: d.entity || null, entityName: d.entity ? w.name(d.entity, d.entityName) : d.entityName.trim(), currency: d.currency };
-					if (d.id === undefined)
-						return save(k, instance, null, ctx, () => {
-							const ch = m().addChart(f);
-							resync(ctx);
-							return { id: ch.id, title: ch.name };
-						});
-					return inDialog(k, ctx, () => {
-						const changed = m().changeChart(d.id!, f);
-						if (!changed || changed.before === changed.after) return;
+					let made: number | undefined;
+					const result = save(k, instance, null, ctx, () => {
+						const ch = m().addChart(f);
+						made = ch.id;
 						resync(ctx);
-						const fields: [string, string, string][] = [
-							["Name", changed.before.name, changed.after.name],
-							[N.Entity, changed.before.entity !== null ? w.name(changed.before.entity, changed.before.entityName) : changed.before.entityName, changed.after.entity !== null ? w.name(changed.after.entity, changed.after.entityName) : changed.after.entityName],
-							[L.currency, changed.before.currency, changed.after.currency],
-						];
-						for (const [field, from, to] of fields) if (from !== to) ctx.recorded({ row: String(d.id), field, from: from || "—", to: to || "—" });
+						return { id: ch.id, title: ch.name };
 					});
+					// The new chart of accounts is the one Settings shows.
+					if (made !== undefined) ctx.selectItem(s, CHARTS_SIDEBAR, String(made), instance);
+					return result;
 				}
+				// The sidebar's items: their menu sends `{ sidebar, item }`, a drag `sidebar-reorder`.
 				case "delete-chart": {
-					const ch = chartOf(payload?.rowId);
+					const ch = chartOf(payload?.item);
+					const at = m().charts().findIndex((c) => c.id === ch.id);
 					guard(() => m().deleteChart(ch.id));
 					ctx.recorded({ row: String(ch.id), kind: "remove" });
 					ctx.toast(`Deleted ${ch.name}`);
+					// The one before it is shown next (the first, when it was first).
+					const next = m().charts()[Math.max(0, at - 1)];
+					if (next && view?.sidebar?.[CHARTS_SIDEBAR] === String(ch.id)) ctx.selectItem(s, CHARTS_SIDEBAR, String(next.id), instance);
 					ctx.invalidate();
 					return;
 				}
 				case "move-chart-up":
 				case "move-chart-down": {
-					const ch = chartOf(payload?.rowId);
+					const ch = chartOf(payload?.item);
 					const moved = guard(() => m().moveChart(ch.id, name === "move-chart-up"));
+					if (!moved) return { unchanged: true };
+					ctx.recorded({ row: String(ch.id), field: "Order", from: String(moved.from), to: String(moved.to) });
+					ctx.invalidate();
+					return;
+				}
+				case "sidebar-reorder": {
+					if (payload?.sidebar !== CHARTS_SIDEBAR) return false;
+					const ch = chartOf(payload?.item);
+					const before = payload?.before === null || payload?.before === undefined ? null : chartOf(payload.before).id;
+					const moved = guard(() => m().moveChartBefore(ch.id, before));
 					if (!moved) return { unchanged: true };
 					ctx.recorded({ row: String(ch.id), field: "Order", from: String(moved.from), to: String(moved.to) });
 					ctx.invalidate();
@@ -1592,6 +1598,33 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 			}
 			if (field === "name" || field === "opened" || field === "notes") return done(guard(() => m().changeAccount(a.id, { [field]: text(value) })));
 			return false;
+		}
+		if (form === "chart") {
+			// The chart of accounts Settings shows (the sidebar's chosen one, in this view).
+			const ch = chosenChart(names(), view);
+			let patch: Partial<{ name: string; entity: string | null; entityName: string; currency: string }>;
+			if (field === "name") patch = { name: text(value) };
+			else if (field === "entityName") patch = { entityName: text(value).trim() };
+			else if (field === "entity") {
+				const r = subjectFrom(value, "thing");
+				// World's name is the entity's name from now on (kept for when World isn't there).
+				patch = r ? { entity: r.id, entityName: r.name } : { entity: null };
+			} else if (field === "currency") {
+				const c = currencyNamed(text(value));
+				if (!c) throw new InvalidInput(`"${text(value)}" isn't a currency ToolBelt knows: choose one, like USD or EUR.`);
+				patch = { currency: c.code };
+			} else return false;
+			const changed = guard(() => m().changeChart(ch.id, patch));
+			if (!changed || changed.before === changed.after) return { unchanged: true };
+			resync(ctx);
+			const fields: [string, string, string][] = [
+				[L.name, changed.before.name, changed.after.name],
+				[N.Entity, entityWords({ w }, changed.before), entityWords({ w }, changed.after)],
+				[L.currency, changed.before.currency, changed.after.currency],
+			];
+			for (const [f, from, to] of fields) if (from !== to) ctx.recorded({ row: String(ch.id), field: f, from: from || "—", to: to || "—" });
+			ctx.invalidate();
+			return;
 		}
 		if (form === "ledger") {
 			const l = ledgerOf(rowId);

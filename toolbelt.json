@@ -12,7 +12,7 @@
   "entry": "index.js",
   "repo": "tkarakai/toolbelt-money",
   "requires": {
-    "host": ">=0.49.0",
+    "host": ">=0.55.0",
     "bun": ">=1.3.0",
     "platforms": [
       "portable"
@@ -26,7 +26,8 @@
       "ui.row-pane",
       "ui.action-key",
       "agent.lists",
-      "ui.typed-values"
+      "ui.typed-values",
+      "ui.page-sidebar"
     ],
     "optional": [
       "event.unchanged",

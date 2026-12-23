@@ -683,12 +683,21 @@ Remove and Open), **Adjustments** (Add adjustment: signed amount, day, reason; e
 **Documents**. Within its days of grace Outstanding's hint reads "Late after Dec 16, 2026" and nothing is red; it
 sits with what is due in the next 7 days.
 
-**Settings** (`screen:settings`, `role: "settings"`): the **Charts of accounts** card (table
-`charts`: Chart of accounts, Reporting entity, Currency (its name under it, a lock once fixed),
-Financial accounts; Edit, Move up and down, Delete; New chart of accounts: Name ("What Money calls
-these books"), Reporting entity from World, Entity's name (only while no entity is chosen from
-World: whose books, by name), Currency, which the dialog leaves out once it is fixed) and the **Ledger
-accounts** card (table `ledgers`, grouped by chart and type, those under a parent account nested in
+**Settings** (`screen:settings`, `role: "settings"`) is organized by chart of accounts. Its page
+sidebar (`sidebar: charts`, capability `ui.page-sidebar`, required: Money needs ToolBelt 0.55.0)
+lists the charts in the person's order, each with its count of ledger accounts and a hue for the
+collapsed rail. The chosen one is view state (`views[screen:settings].sidebar.charts`, the first
+when unset or gone; `chosenChart` in ui.ts), so the person's screen and each agent's keep their
+own. Each item's menu (`on: "sidebar:charts"`, facts `used`, `first`, `last`, `only`) has Move up,
+Move down and Delete chart of accounts (only when unused and not the only one; it asks first);
+a drag or ⌘↑/⌘↓ sends `sidebar-reorder`, which `moveChartBefore` applies. The sidebar's "+"
+(`add`) is New chart of accounts: Name ("What Money calls these books"), Reporting entity from
+World, Entity's name (only while no entity is chosen from World), Currency; Save adds it and shows
+it. Beside the sidebar, the chosen chart: its page form `chart` (inline, saved as it changes:
+Name as the heading, Reporting entity, Entity's name without World, Currency until it is fixed;
+page facts `locked`, `worldEntity`), a line saying its currency and whether it is fixed, figures
+(Ledger accounts, Financial accounts, Journal entries, Monetary obligations), and the **Ledger
+accounts** card (table `ledgers`, that chart's only, grouped by type, those under a parent account nested in
 its row (`children`, open) so they are indented under it: Ledger account, Parent account, Used;
 Move up and down among siblings, Delete (at once when unused, else `ledger-delete`, which
 asks where its postings go); New ledger account: Chart of accounts, Name, Type, Parent account).

@@ -13,6 +13,8 @@ export const ACCOUNTS = "accounts";
 export const COUNTERPARTIES = "counterparties";
 export const OBLIGATIONS = "obligations";
 export const SETTINGS = "settings";
+/** Settings' sidebar of charts of accounts (capability `ui.page-sidebar`): the page shows the one chosen. */
+export const CHARTS_SIDEBAR = "charts";
 export const surface = (screen: string) => `screen:${screen}`;
 /** The Archive filter's one option; the Attribution filter's. */
 export const ARCHIVED = "yes";
@@ -208,14 +210,20 @@ export const ui = declarePlugin({
 			},
 		},
 		[surface(SETTINGS)]: {
-			purpose: `Settings: the ${N.Charts.toLowerCase()} (one per ${N.entity}, each in its own currency) with their ${N.ledgers}. A ${N.ledger}'s drawer changes its name, type and ${L.group.toLowerCase()}.`,
+			purpose: `Settings: a sidebar of ${N.charts} (one per ${N.entity}, each in its own currency); the chosen one's name, ${N.entity} and currency, and its ${N.ledgers}.`,
+			sidebar: {
+				id: CHARTS_SIDEBAR,
+				label: N.Charts,
+				item: `A ${N.chart}, titled by its name, with how many ${N.ledgers} it has. The page shows the chosen one.`,
+				describe: `Their order is the one every ${N.chart} choice lists.`,
+				facts: { used: { describe: `It has ${N.accounts}, ${N.entries} or ${N.obligations}: it can't be deleted.` }, first: { describe: "It is first." }, last: { describe: "It is last." }, only: { describe: `It is the only ${N.chart}.` } },
+				reorder: true,
+			},
+			facts: { locked: { describe: `The chosen ${N.chart} has ${N.entries} or ${N.obligations}: its currency is fixed.` }, worldEntity: { describe: `The chosen ${N.chart}'s ${N.entity} is chosen from World: Money keeps World's name for it.` } },
+			forms: ["chart"],
 			tables: {
-				charts: {
-					row: `A ${N.chart}, titled by its name, with its ${N.entity} and currency.`,
-					facts: { used: { describe: `It has ${N.accounts}, ${N.entries} or ${N.obligations}.` }, first: { describe: "It is first." }, last: { describe: "It is last." }, only: { describe: `It is the only ${N.chart}.` } },
-				},
 				ledgers: {
-					row: `A ${N.ledger}, titled by its name, in its ${N.chart} and type.`,
+					row: `A ${N.ledger} of the chosen ${N.chart}, titled by its name, grouped by its type.`,
 					forms: ["ledger"],
 					facts: {
 						used: { describe: `${N.Entries} or ${N.counterparties} use it: deleting it asks where they move.` },
@@ -287,12 +295,11 @@ export const ui = declarePlugin({
 		unvoid: { effect: "write", label: L.unvoid, on: "rows:obligations", when: { void: true }, icon: "rotate-ccw", revertible: true, preview: true },
 		"delete-obligation": { effect: "destructive", label: L.delete, on: "rows:obligations", when: { expected: false }, confirm: `Delete this ${N.obligation} for good, with its ${N.settlements} and ${N.adjustments}? The ${N.entries} stay.`, icon: "trash-2", tone: "destructive", preview: true },
 		// ── Settings ──
-		"new-chart": { effect: "view", label: L.newChart, on: `page:${SETTINGS}`, opens: "chart", icon: "plus", primary: true, describe: `Adds a ${N.chart} for a ${N.entity} (a company), in a currency, with default income and expense ${N.ledgers}. It opens its dialog, whose Save adds it.` },
-		"edit-chart": { effect: "view", label: L.edit, on: "rows:charts", opens: "chart", icon: "pencil", inline: true, describe: `Changes the name, ${N.entity} or (before it has ${N.entries}) currency of a ${N.chart}.` },
-		"save-chart": { effect: "write", describe: `The ${N.chart} dialog's Save: adds it, or changes it.` },
-		"delete-chart": { effect: "destructive", label: L.delete, on: "rows:charts", when: { used: false, only: false }, confirm: `Delete this ${N.chart} with its ${N.ledgers}?`, icon: "trash-2", tone: "destructive" },
-		"move-chart-up": { effect: "write", label: L.moveUp, on: "rows:charts", when: { first: false }, icon: "arrow-up" },
-		"move-chart-down": { effect: "write", label: L.moveDown, on: "rows:charts", when: { last: false }, icon: "arrow-down" },
+		"new-chart": { effect: "view", label: L.newChart, on: `page:${SETTINGS}`, opens: "chart", icon: "plus", describe: `Adds a ${N.chart} for a ${N.entity} (a company), in a currency, with default income and expense ${N.ledgers}: the "+" after the last one in the sidebar. It opens its dialog, whose Save adds it and shows it.` },
+		"save-chart": { effect: "write", describe: `The New ${N.chart} dialog's Save: adds it.` },
+		"delete-chart": { effect: "destructive", label: L.deleteChart, on: `sidebar:${CHARTS_SIDEBAR}`, when: { used: false, only: false }, confirm: `Delete this ${N.chart} with its ${N.ledgers}?`, icon: "trash-2", tone: "destructive", describe: `Deletes a ${N.chart} with no ${N.accounts}, ${N.entries} or ${N.obligations}, with its ${N.ledgers}; not the only one.` },
+		"move-chart-up": { effect: "write", label: L.moveUp, on: `sidebar:${CHARTS_SIDEBAR}`, when: { first: false }, icon: "arrow-up" },
+		"move-chart-down": { effect: "write", label: L.moveDown, on: `sidebar:${CHARTS_SIDEBAR}`, when: { last: false }, icon: "arrow-down" },
 		"new-ledger": { effect: "view", label: L.newLedger, on: `page:${SETTINGS}`, opens: "ledger", icon: "plus", primary: true, describe: `Adds an income or expense ${N.ledger} to a ${N.chart}. It opens its dialog, whose Save adds it. On the header of an income or expense group of the ${N.ledgers} table it opens with that group's ${N.chart} and type.` },
 		"save-ledger": { effect: "write", describe: `The ${N.ledger} dialog's Save: adds it, or changes it.` },
 		"delete-ledger": { effect: "destructive", label: L.delete, on: "rows:ledgers", when: { used: false, fixed: false }, confirm: `Delete this ${N.ledger}? Those under it move to the top level.`, icon: "trash-2", tone: "destructive", describe: `Deletes an income or expense ${N.ledger} nothing uses.` },
@@ -316,7 +323,7 @@ export const ui = declarePlugin({
 		"obligation-new": { title: L.newObligationTitle, forms: ["obligation-draft"], submit: ["save-obligation"] },
 		"settle-obligation": { title: L.settleWithTitle, forms: ["settle-obligation-draft"], submit: ["save-settle-obligation"] },
 		"adjustment-new": { title: L.addAdjustmentTitle, forms: ["adjustment-draft"], submit: ["save-adjustment"] },
-		chart: { title: "{title}", forms: ["chart-draft"], submit: ["save-chart"], facts: { locked: { describe: `It has ${N.entries} or ${N.obligations}: its currency is fixed.` }, worldEntity: { describe: `Its ${N.entity} is chosen from World: Money keeps World's name for it.` } } },
+		chart: { title: L.newChartTitle, forms: ["chart-draft"], submit: ["save-chart"], facts: { worldEntity: { describe: `Its ${N.entity} is chosen from World: Money keeps World's name for it.` } } },
 		ledger: { title: L.newLedgerTitle, forms: ["ledger-draft"], submit: ["save-ledger"] },
 		"ledger-delete": { title: L.deleteLedgerTitle, forms: ["ledger-move"], submit: ["confirm-delete-ledger"] },
 	},
@@ -411,13 +418,23 @@ export const ui = declarePlugin({
 		obligation: { effect: "write", when: { expected: false }, fields: OBLIGATION_FIELDS },
 		"obligation-draft": { effect: "view", fields: OBLIGATION_FIELDS },
 		// ── Settings ──
+		// The chosen chart of accounts, above its ledger accounts: each field saves as it changes.
+		chart: {
+			effect: "write",
+			fields: {
+				name: { label: L.name, type: "text", describe: `What Money calls the ${N.chart} (Personal, Acme Ltd).` },
+				entity: { label: L.entity, type: "combobox", options: { vocabulary: "world-things" }, describe: `Whose books these are: a World thing (Me, a company; Vocabulary "world-things"), or "" for none. One ${N.chart} per ${N.entity}.` },
+				entityName: { label: L.entityName, type: "text", describe: `Whose books these are, by name, when the ${N.entity} isn't chosen from World.`, when: { worldEntity: false } },
+				currency: { label: L.currency, type: "combobox", options: { vocabulary: "currencies" }, describe: `The currency its books are kept in, by ISO code (Vocabulary "currencies"). Fixed once it has ${N.entries} or ${N.obligations}.`, when: { locked: false } },
+			},
+		},
 		"chart-draft": {
 			effect: "view",
 			fields: {
 				name: { label: L.name, type: "text", describe: `What Money calls the ${N.chart} (Personal, Acme Ltd).` },
 				entity: { label: L.entity, type: "combobox", options: { vocabulary: "world-things" }, describe: `Whose books these are: a World thing (Me, a company; Vocabulary "world-things"), or "" for none.` },
 				entityName: { label: L.entityName, type: "text", describe: `Whose books these are, by name, when the ${N.entity} isn't chosen from World.`, when: { worldEntity: false } },
-				currency: { label: L.currency, type: "combobox", options: { vocabulary: "currencies" }, describe: `The currency its books are kept in, by ISO code (Vocabulary "currencies"); the person's currency (Language & region) unless set. Fixed once it has ${N.entries} or ${N.obligations}.`, when: { locked: false } },
+				currency: { label: L.currency, type: "combobox", options: { vocabulary: "currencies" }, describe: `The currency its books are kept in, by ISO code (Vocabulary "currencies"); the person's currency (Language & region) unless set. Fixed once it has ${N.entries} or ${N.obligations}.` },
 			},
 		},
 		// A ledger account's drawer: a system one's or a financial account's is only renamed.
