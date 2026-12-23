@@ -226,7 +226,12 @@ test("a financial account is metadata on its asset or liability ledger account, 
 	const card = m.addAccount({ name: "Visa card", kind: "credit", opening: -30_000, opened: "2026-11-01" });
 	expect(m.ledger(card.ledger)!.type).toBe("liability");
 	expect(() => m.addAccount({ name: " everyday  CHECKING " })).toThrow("There's a financial account named Everyday checking already.");
-	expect(() => m.addAccount({ name: "Card", kind: "bitcoin" as never })).toThrow("A financial account is checking, savings, credit card, cash, loan or other.");
+	expect(() => m.addAccount({ name: "Card", kind: "bitcoin" as never })).toThrow("A financial account is checking, savings, cash, digital wallet, brokerage, retirement, health savings, education savings, crypto, other asset, credit card, line of credit, loan, mortgage or other debt.");
+	// Investments are assets; a line of credit, a mortgage and other debt are liabilities.
+	for (const [kind, type] of [["wallet", "asset"], ["brokerage", "asset"], ["retirement", "asset"], ["hsa", "asset"], ["education", "asset"], ["crypto", "asset"], ["line", "liability"], ["mortgage", "liability"], ["other-debt", "liability"]] as const) {
+		const a = m.addAccount({ name: `Kind ${kind}`, kind });
+		expect([a.kind, m.ledger(a.ledger)!.type]).toEqual([kind, type]);
+	}
 	expect(() => m.addAccount({ name: "Card", opened: "2026-12-20" })).toThrow("can't be after today");
 	expect(m.addAccount({ name: "Wallet" }).opened).toBe("2026-12-19");
 	expect(m.openingEntry(m.accountNamed("wallet")!.id)).toBeUndefined();

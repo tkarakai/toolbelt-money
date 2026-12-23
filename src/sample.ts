@@ -2,20 +2,22 @@
 // starts with (ToolBelt's sandbox mode), so a developer or a demo sees full screens. Never the
 // person's own data. Amounts are in US dollars (major units); days count back from today.
 
+import type { AccountKind } from "./model";
+
 /** The currency every sample chart keeps its books in, whatever the person's currency: amounts below are US dollars. */
 export const SAMPLE_CURRENCY = "USD";
 
 /** Charts besides the person's own, each with a business's default categories. */
 export const SAMPLE_CHARTS: { name: string }[] = [{ name: "Northwind Studio Ltd" }];
 
-type Kind = "checking" | "savings" | "credit" | "cash" | "loan";
-
 /** Financial accounts, by chart (the person's unless given), with their opening balance and how many days ago they opened. */
-export const SAMPLE_ACCOUNTS: { name: string; kind: Kind; chart?: string; opening: number; daysAgo: number; notes?: string; archived?: boolean }[] = [
+export const SAMPLE_ACCOUNTS: { name: string; kind: AccountKind; chart?: string; opening: number; daysAgo: number; notes?: string; archived?: boolean }[] = [
 	{ name: "Everyday checking", kind: "checking", opening: 2450, daysAgo: 75, notes: "Harbor Bank, account ending 4471 (fictional)." },
 	{ name: "Rainy-day savings", kind: "savings", opening: 6000, daysAgo: 75 },
 	{ name: "Visa card", kind: "credit", opening: -320.4, daysAgo: 75, notes: "Statement closes on the 20th." },
 	{ name: "Wallet", kind: "cash", opening: 80, daysAgo: 75 },
+	{ name: "Index fund account", kind: "brokerage", opening: 14_250, daysAgo: 75, notes: "Fernway Investing (fictional)." },
+	{ name: "Acme 401(k)", kind: "retirement", opening: 38_600, daysAgo: 75, notes: "From Acme Robotics; rolled over next year." },
 	{ name: "Car loan", kind: "loan", opening: -8900, daysAgo: 75, notes: "Northside Credit Union, 48 months." },
 	{ name: "Old student account", kind: "checking", opening: 0, daysAgo: 75, archived: true },
 	{ name: "Studio current account", kind: "checking", chart: "Northwind Studio Ltd", opening: 12_400, daysAgo: 75, notes: "Harbor Bank business account (fictional)." },

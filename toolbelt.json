@@ -41,7 +41,8 @@
       "ui.segmented-field",
       "ui.date-styles",
       "ui.section-button-label",
-      "ui.group-add"
+      "ui.group-add",
+      "ui.filter-sections"
     ]
   },
   "services": {
@@ -60,7 +61,7 @@
       },
       {
         "id": "accounts",
-        "api": "1.0.0",
+        "api": "1.1.0",
         "title": "Balances of linked accounts",
         "description": "For your arrangements in World (a bank account, a credit card, a loan): the financial accounts linked to each and their balances, cleared and not, as Money's books say. Plugins you allow read these balances; they can't change your books."
       }

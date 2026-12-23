@@ -813,6 +813,44 @@ test("New transaction from an account's drawer starts on it", async () => {
 	expect(fields(dialogFormOf(A))).toMatchObject({ account: visa.id });
 });
 
+test("kinds: investments and debts take their place in Accounts' order, and the Kind filter shows them in sections", async () => {
+	const kinds = (m: Money) => {
+		books(m);
+		m.addAccount({ name: "Maple Street mortgage", kind: "mortgage", opening: -23_099_680, opened: "2026-11-01" });
+		m.addAccount({ name: "Acme 401(k)", kind: "retirement", opening: 3_860_000, opened: "2026-11-01" });
+		m.addAccount({ name: "PayPal", kind: "wallet", opening: 4_000, opened: "2026-11-01" });
+	};
+	await start(kinds, { caps: [...CAPS, "ui.filter-sections"] });
+	expect(titles(A)).toEqual(["Everyday checking", "PayPal", "Acme 401(k)", "Visa card", "Maple Street mortgage"]);
+	expect(sub(row(A, "Acme 401(k)").cells.name)).toBe("Retirement");
+	expect(row(A, "Maple Street mortgage").cells.name.icon).toBe("house");
+	const kind = tree(A).filters.find((f: any) => f.id === "kind");
+	// Every kind in its section, in Accounts' order; those with none count 0.
+	expect(kind.options.slice(0, 5)).toEqual([
+		{ value: "checking", label: "Checking", count: 1, section: "Cash and banking" },
+		{ value: "savings", label: "Savings", count: 0, section: "Cash and banking" },
+		{ value: "cash", label: "Cash", count: 0, section: "Cash and banking" },
+		{ value: "wallet", label: "Digital wallet", count: 1, section: "Cash and banking" },
+		{ value: "brokerage", label: "Brokerage", count: 0, section: "Investments" },
+	]);
+	expect(kind.options.map((o: any) => o.section)).toEqual([...Array(4).fill("Cash and banking"), ...Array(5).fill("Investments"), "Other assets", ...Array(5).fill("Debt")]);
+	await host!.setView(A, PERSON, { filters: { kind: ["mortgage", "line"] } });
+	expect(titles(A)).toEqual(["Maple Street mortgage"]);
+	await host!.close();
+	host = undefined;
+	// A host without sections counts the kinds in use only, as before, and gets no sections.
+	await start(undefined);
+	const options = tree(A).filters.find((f: any) => f.id === "kind").options;
+	expect(options.some((o: any) => o.section)).toBe(false);
+	expect(options.filter((o: any) => o.count !== undefined).map((o: any) => [o.value, o.count])).toEqual([
+		["checking", 1],
+		["wallet", 1],
+		["retirement", 1],
+		["credit", 1],
+		["mortgage", 1],
+	]);
+});
+
 test("Archive keeps an account out of the way; it reverts; New transaction refuses it", async () => {
 	await start(books);
 	const visa = row(A, "Visa card");
@@ -1408,7 +1446,7 @@ const mortgageDetail = (more: Record<string, unknown> = {}, extra: unknown[] = [
 /** The books with the mortgage's loan account, linked to its arrangement in World. */
 const borrower = (m: Money) => {
 	books(m);
-	m.addAccount({ name: "Maple Street mortgage", kind: "loan", opening: -23_099_680, opened: "2026-11-01", arrangement: "70", arrangementName: "Maple Street mortgage" });
+	m.addAccount({ name: "Maple Street mortgage", kind: "mortgage", opening: -23_099_680, opened: "2026-11-01", arrangement: "70", arrangementName: "Maple Street mortgage" });
 };
 /** December's mortgage payment, from checking to the servicer, booked to Home: Rent or mortgage. */
 async function payMortgage(amount = "-2150") {
@@ -1502,7 +1540,7 @@ test("a schedule without grace days, autopay or a late fee (World before 1.8) re
 	expect(card(mortgagePayment().pane, "Settles").actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-transaction"]);
 	expect(card(mortgagePayment().pane, "Settles").children).toHaveLength(1);
 	expect(mortgagePayment().facts.splittable).toBeUndefined();
-	expect((await event(T, "settle-and-split", { rowId: mortgagePayment().id })).error).toBe("It can't be split by itself: it needs a loan's payment (World's schedule says which loan), its interest rate in World, and a financial account of kind Loan linked to that arrangement. Settle it, and add its postings in its drawer.");
+	expect((await event(T, "settle-and-split", { rowId: mortgagePayment().id })).error).toBe("It can't be split by itself: it needs a loan's payment (World's schedule says which loan), its interest rate in World, and a financial account of kind Loan or Mortgage linked to that arrangement. Settle it, and add its postings in its drawer.");
 	expect((await host!.preview(T, "settle-and-split", { rowId: mortgagePayment().id }, { instance: AGENT })).unavailable).toContain("It can't be split by itself");
 	expect(withMoney((m) => m.store.all("settlement"))).toEqual([]);
 });
@@ -1698,7 +1736,7 @@ test("the sandbox: World's sample mortgage gets its loan account and payments, t
 	await start(undefined, { sandbox: true });
 	await host!.idle();
 	const loan = withMoney((m) => m.accountNamed("Maple Street mortgage")!);
-	expect(loan).toMatchObject({ kind: "loan", arrangement: "70", arrangementName: "Maple Street mortgage" });
+	expect(loan).toMatchObject({ kind: "mortgage", arrangement: "70", arrangementName: "Maple Street mortgage" });
 	// The books start 75 days back (Oct 5): November's payment is settled and split, December's waits for the person.
 	const rows = () => rowsTitled(T, "Cedar Home Servicing");
 	expect(rows().map((r: any) => [r.cells.date, text(r.cells.amount), sub(r.cells.counterparty)])).toEqual([

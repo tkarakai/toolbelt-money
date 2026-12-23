@@ -17,12 +17,17 @@ its **ledger accounts** (income and expense ones for what money is for, plus one
 account and a few system ones), and every **journal entry** balances in it, as in double-entry
 bookkeeping, without you having to think about debits and credits.
 
-**Financial accounts** lists your checking and savings accounts, credit cards, cash and loans,
-grouped by chart of accounts, each with its balance and its cleared balance (what the bank has
-shown), and each chart's total. Press **N** for a new one: its name, its kind, its chart of
+**Financial accounts** lists your accounts, grouped by chart of accounts, each with its balance
+and its cleared balance (what the bank has shown), and each chart's total. Press **N** for a new one: its name, its kind, its chart of
 accounts, and what was in it on the day you start (negative for what you owe). Link it to its
 arrangement in World if you like. Archive (A) keeps a closed account out of the way; one without
-journal entries can be deleted.
+journal entries can be deleted. Its kind says what it is, and the Kind filter groups them:
+
+- **Cash and banking**: Checking, Savings, Cash, Digital wallet (PayPal, Venmo, a prepaid card).
+- **Investments**: Brokerage, Retirement (401(k), IRA, pension), Health savings (HSA, FSA),
+  Education savings (529), Crypto.
+- **Other assets**: Other asset.
+- **Debt**: Credit card, Line of credit (a HELOC, an overdraft line), Loan, Mortgage, Other debt.
 
 **Journal entries** lists every entry, seen from one of its financial accounts, newest first,
 grouped by month. Press **N** for a new one: the financial account, the counterparty, the amount,
@@ -70,7 +75,7 @@ are expected flows and monetary obligations like any other.
 
 A **loan payment** is interest, principal and often escrow in one amount. When World's schedule
 says which loan a payment repays, the arrangement has an interest rate, and a financial account of
-kind Loan is linked to that arrangement, the drawer also offers **Settle and split** and says what
+kind Loan or Mortgage is linked to that arrangement, the drawer also offers **Settle and split** and says what
 it would book: "interest $1,203.11 to Fees & interest: Maple Street mortgage interest, principal
 $496.89 to Maple Street mortgage, escrow $450.00 to Home: Rent or mortgage". Interest is a month of
 the yearly rate on what the loan account owed before the payment, on the loan's own ledger account

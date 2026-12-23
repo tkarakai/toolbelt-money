@@ -208,8 +208,27 @@ moves too, and those under it move to the top level.
 
 `{ ledger, kind, opened, arrangement, arrangementName, notes, archived }`: typed metadata on its
 **designated ledger account**, which holds its name and chart (one ledger account, at most one
-financial account). `kind` is one of `ACCOUNT_KINDS`: checking, savings, cash and other are assets;
-credit card and loan are liabilities; changing the kind retypes the ledger account. Names are
+financial account). `kind` is one of `ACCOUNT_KINDS`, in Accounts' order, each with its icon, its
+ledger account's type and its section of the Kind filter (Cash and banking, Investments, Other assets,
+Debt); changing the kind retypes the ledger account:
+
+| Kind | Label | Type | What it is to Money |
+| --- | --- | --- | --- |
+| `checking` | Checking | asset | A bank account money is spent from. |
+| `savings` | Savings | asset | A bank account money is kept in. |
+| `cash` | Cash | asset | Notes and coins. |
+| `wallet` | Digital wallet | asset | A balance held by a payment app (PayPal, Venmo, a prepaid card). |
+| `brokerage` | Brokerage | asset | A taxable investment account: stocks, funds, bonds. |
+| `retirement` | Retirement | asset | A tax-advantaged retirement account (401(k), IRA, pension). |
+| `hsa` | Health savings | asset | A tax-advantaged account for health costs (HSA, FSA). |
+| `education` | Education savings | asset | A tax-advantaged account for school (529). |
+| `crypto` | Crypto | asset | A crypto exchange account or wallet. |
+| `other` | Other asset | asset | Anything else of value kept as an account. |
+| `credit` | Credit card | liability | A card's balance owed. |
+| `line` | Line of credit | liability | Revolving borrowing (a HELOC, an overdraft line). |
+| `loan` | Loan | liability | A loan repaid in instalments; Settle and split pays it down. |
+| `mortgage` | Mortgage | liability | A loan on a home; Settle and split pays it down, with escrow. |
+| `other-debt` | Other debt | liability | Anything else owed (to family, a tax plan). | Names are
 unique across charts. `arrangement` optionally links the banking relationship in World.
 
 The **opening balance** is the opening entry (`entry.opening` is the account's id): the account's
@@ -343,7 +362,7 @@ match: Settle it offers it again.
 escrow in one amount. When a transaction's suggested settlement is for an obligation whose World
 schedule repays a loan (`repays`, read from World's last answer by `repaymentOn` in `src/loans.ts`),
 the arrangement has a borrowing interest rate on the due day, and a financial account of kind Loan
-in the obligation's chart is linked to that arrangement (not archived, opened by the entry's day),
+or Mortgage (`isLoanKind`) in the obligation's chart is linked to that arrangement (not archived, opened by the entry's day),
 the entry can be settled and divided in one change. Only for a payable, and an entry with one
 financial posting and one other (not a transfer, not already split) whose attribution the person
 hasn't divided. The parts, in minor units, always adding up to the payment (`splitPayment`):
@@ -552,7 +571,7 @@ Hosts without `services.changes` get no signals.
 
 ## The accounts service
 
-Money provides `accounts` (API 1.0.0, in `services.provides`; capability `services`, with
+Money provides `accounts` (API 1.1.0, in `services.provides`; capability `services`, with
 `services.changes` for its signals): for World's arrangements, the financial accounts linked to
 each (an account's `arrangement`, its Arrangement in World) and their balances, for World's
 arrangement drawers. It is its own service, so the person allows reading balances apart from
@@ -570,7 +589,7 @@ ones included:
 | --- | --- |
 | `id` | The financial account's id. |
 | `name` | Its name (its ledger account's). |
-| `kind` | `checking`, `savings`, `credit`, `cash`, `loan` or `other`; a consumer shows kinds it doesn't know as accounts. |
+| `kind` | One of the kinds under Financial accounts above (`checking`, `savings`, `cash`, `wallet`, `brokerage`, `retirement`, `hsa`, `education`, `crypto`, `other`, `credit`, `line`, `loan`, `mortgage`, `other-debt`; 1.1.0 added all but `checking`, `savings`, `cash`, `other`, `credit` and `loan`); a consumer shows kinds it doesn't know as accounts. |
 | `type` | Its ledger account's type: `asset` or `liability`. |
 | `chart` | Its chart of accounts' name. |
 | `currency`, `decimals` | Its chart's currency and that currency's minor unit's decimals: `balance` and `cleared` are in it. |
@@ -638,7 +657,7 @@ financial account first" without accounts, else what N and T do.
 under it), Cleared and Balance, grouped by chart (with its currency when charts differ), each
 chart's total in its header's Balance column; the summary counts them, with the total when one
 chart is in view. Filters: Chart of accounts,
-Kind and Archive (without it archived accounts are left out; with it only they show). Row actions:
+Kind (in sections with `ui.filter-sections`) and Archive (without it archived accounts are left out; with it only they show). Row actions:
 Archive (A) or Unarchive, revertible; Delete only without journal entries. The drawer: the
 `account` form (Name, Kind, Chart of accounts, Opening balance, Opened, Arrangement in World,
 Notes), Balance and Cleared, and its ten newest journal entries, each opening it on Journal

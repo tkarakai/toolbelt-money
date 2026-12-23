@@ -7,9 +7,10 @@
 import { typed, type Context, type Dialog, type Node, type Row, type TypedValue, type View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
 import { accountFacts, ACCOUNTS, ARCHIVED, chartFacts, COUNTERPARTIES, DATE_RANGES, expectedFacts, ledgerFacts, OBLIGATIONS, obligationFacts, TRANSACTIONS, transactionFacts, ui, UNCLASSIFIED, UPCOMING } from "./declared";
-import { ACCOUNT_KIND_LABELS, DIRECTION_LABELS, L, LEDGER_TYPE_LABELS, N, STATUS_LABELS } from "./labels";
+import { ACCOUNT_KIND_LABELS, ACCOUNT_KIND_SECTIONS, DIRECTION_LABELS, L, LEDGER_TYPE_LABELS, N, STATUS_LABELS } from "./labels";
 import { repaymentOn } from "./loans";
 import {
+	ACCOUNT_KINDS,
 	accountKind,
 	addDays,
 	currency,
@@ -906,6 +907,13 @@ function accountDialog(d: AccountDraft, n: Names) {
 	});
 }
 
+/** The Kind filter's counts; with `ui.filter-sections`, every kind in its section, those with none dimmed. */
+function kindOptions(pool: Account[], ctx: Context) {
+	const count = (k: string) => pool.filter((a) => a.kind === k).length;
+	if (!ctx.capabilities.has("ui.filter-sections")) return Object.fromEntries(ACCOUNT_KINDS.filter((k) => count(k.value)).map((k) => [k.value, { count: count(k.value) }]));
+	return Object.fromEntries(ACCOUNT_KINDS.map((k) => [k.value, { count: count(k.value), section: ACCOUNT_KIND_SECTIONS[k.section] }]));
+}
+
 export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | undefined): Node {
 	const { m } = n;
 	const all = [...n.accounts.values()];
@@ -929,7 +937,7 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 		type: "page",
 		search: { placeholder: `Search ${N.accounts}` },
 		actions: ui.toolbar(ACCOUNTS),
-		filters: [ui.filter(ACCOUNTS, "chart", { options: countBy((a) => String(a.chart)) }), ui.filter(ACCOUNTS, "kind", { options: countBy((a) => a.kind) }), ui.filter(ACCOUNTS, "archived")],
+		filters: [ui.filter(ACCOUNTS, "chart", { options: countBy((a) => String(a.chart)) }), ui.filter(ACCOUNTS, "kind", { options: kindOptions(pool, ctx) }), ui.filter(ACCOUNTS, "archived")],
 		summary,
 		children: [
 			{

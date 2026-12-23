@@ -9,7 +9,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { addDays, checkDate, checkNotes, currency, daysBetween, DEFAULT_CURRENCY, DEFAULT_PREFERENCES, dateText, LIMITS, listWords, MAX_AMOUNT, moneyText, tidyName, todayIn, type Currency, type Preferences } from "./amounts";
-import { ACCOUNT_KIND_LABELS, L, LEDGER_TYPE_LABELS, N, SYSTEM_LEDGER_NAMES } from "./labels";
+import { ACCOUNT_KIND_LABELS, ACCOUNT_KIND_SECTIONS, L, LEDGER_TYPE_LABELS, N, SYSTEM_LEDGER_NAMES } from "./labels";
 import { splitPayment, type PaymentParts } from "./loans";
 import type { Occurrence } from "./schedules";
 import { Invalid, type Current, type Store } from "./store";
@@ -93,14 +93,25 @@ export const PERSONAL_CHART = { name: "Personal", entityName: "Me" };
 
 export type AccountKind = keyof typeof ACCOUNT_KIND_LABELS;
 /** The kinds of financial account, in Accounts' order, each with its icon and the type of its ledger account. */
-export const ACCOUNT_KINDS: { value: AccountKind; icon: string; type: "asset" | "liability" }[] = [
-	{ value: "checking", icon: "landmark", type: "asset" },
-	{ value: "savings", icon: "piggy-bank", type: "asset" },
-	{ value: "credit", icon: "credit-card", type: "liability" },
-	{ value: "cash", icon: "wallet", type: "asset" },
-	{ value: "loan", icon: "hand-coins", type: "liability" },
-	{ value: "other", icon: "coins", type: "asset" },
+export const ACCOUNT_KINDS: { value: AccountKind; icon: string; type: "asset" | "liability"; section: keyof typeof ACCOUNT_KIND_SECTIONS }[] = [
+	{ value: "checking", icon: "landmark", type: "asset", section: "banking" },
+	{ value: "savings", icon: "piggy-bank", type: "asset", section: "banking" },
+	{ value: "cash", icon: "wallet", type: "asset", section: "banking" },
+	{ value: "wallet", icon: "smartphone", type: "asset", section: "banking" },
+	{ value: "brokerage", icon: "chart-candlestick", type: "asset", section: "investing" },
+	{ value: "retirement", icon: "sunset", type: "asset", section: "investing" },
+	{ value: "hsa", icon: "heart-pulse", type: "asset", section: "investing" },
+	{ value: "education", icon: "graduation-cap", type: "asset", section: "investing" },
+	{ value: "crypto", icon: "bitcoin", type: "asset", section: "investing" },
+	{ value: "other", icon: "coins", type: "asset", section: "otherAsset" },
+	{ value: "credit", icon: "credit-card", type: "liability", section: "debt" },
+	{ value: "line", icon: "gauge", type: "liability", section: "debt" },
+	{ value: "loan", icon: "hand-coins", type: "liability", section: "debt" },
+	{ value: "mortgage", icon: "house", type: "liability", section: "debt" },
+	{ value: "other-debt", icon: "scroll-text", type: "liability", section: "debt" },
 ];
+/** The kinds a loan's repayment is booked to: Settle and split pays down one of these. */
+export const isLoanKind = (k: AccountKind) => k === "loan" || k === "mortgage";
 export const isAccountKind = (v: unknown): v is AccountKind => ACCOUNT_KINDS.some((t) => t.value === v);
 export const accountKind = (k: AccountKind) => ACCOUNT_KINDS.find((x) => x.value === k) ?? ACCOUNT_KINDS.at(-1)!;
 export const kindLabel = (k: AccountKind) => ACCOUNT_KIND_LABELS[k].label;
@@ -1889,7 +1900,7 @@ export class Money {
 	 * the schedule's escrow, from loans.ts `repaymentOn`). It reads the books and changes nothing.
 	 *
 	 * Offered for a payable (the chart's entity is the borrower), paid by a simple entry (one
-	 * financial account and one other ledger account), when a financial account of kind Loan in the
+	 * financial account and one other ledger account), when a financial account of kind Loan or Mortgage in the
 	 * obligation's chart is linked to that arrangement and isn't archived. The payment's parts are
 	 * `splitPayment`'s, on what the loan account owed before the entry:
 	 *
@@ -1918,7 +1929,7 @@ export class Money {
 		const tied = [...byLedger.values()].filter((a) => a.chart === o.chart && a.arrangement === terms.arrangement && !a.archived && a.id !== from.id);
 		// An account takes no posting before the day it opened.
 		const linked = tied.filter((a) => a.opened <= e.date);
-		const loan = linked.find((a) => a.kind === "loan");
+		const loan = linked.find((a) => isLoanKind(a.kind));
 		if (!loan) return undefined;
 		const owed = Math.max(0, -this.balanceBefore(loan, e));
 		const parts = splitPayment({ payment: -cash.amount, owed, rate: terms.rate, escrow: terms.escrow });
@@ -1926,7 +1937,7 @@ export class Money {
 		const current = this.ledger(other.ledger);
 		const category = current && this.isCategory(current) ? current : undefined;
 		const uncategorized = this.systemLedger(o.chart, "uncategorized-expense");
-		const escrowAccount = linked.find((a) => a.kind !== "loan" && accountKind(a.kind).type === "asset");
+		const escrowAccount = linked.find((a) => accountKind(a.kind).type === "asset");
 		const escrowTo = escrowAccount?.ledger ?? category?.id ?? uncategorized.id;
 		const name = interestName(loan.name);
 		const own = this.expenseNamed(o.chart, name);

@@ -249,7 +249,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		if (!due.length) return false;
 		const [latest, before, ...earlier] = due;
 		mm.store.transaction(() => {
-			mm.addAccount({ name: SAMPLE_MORTGAGE.account, kind: "loan", chart: paying.chart, opening: -Math.round(SAMPLE_MORTGAGE.owed * 100), opened: paying.opened, arrangement: d.id, arrangementName: d.name, notes: SAMPLE_MORTGAGE.notes });
+			mm.addAccount({ name: SAMPLE_MORTGAGE.account, kind: "mortgage", chart: paying.chart, opening: -Math.round(SAMPLE_MORTGAGE.owed * 100), opened: paying.opened, arrangement: d.id, arrangementName: d.name, notes: SAMPLE_MORTGAGE.notes });
 			const category = mm.categoryNamed(SAMPLE_MORTGAGE.category, paying.chart)?.id ?? null;
 			for (const o of earlier) mm.deleteObligation(o.id);
 			for (const o of [before, latest]) {

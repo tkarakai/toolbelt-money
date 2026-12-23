@@ -74,7 +74,7 @@ export const bindLists = (read: Lists) => void (lists = read);
 
 const ACCOUNT_FIELDS = {
 	name: { label: L.name, type: "text" as const, describe: "The financial account's name as the person calls it (Everyday checking, Visa card, Wallet)." },
-	kind: { label: L.kind, type: "select" as const, options: KIND_OPTIONS, describe: "Checking, savings, cash and other are assets; credit cards and loans are liabilities." },
+	kind: { label: L.kind, type: "select" as const, options: KIND_OPTIONS, describe: "Assets: checking, savings, cash, digital wallet (PayPal, Venmo, a prepaid card), brokerage (taxable investments), retirement (401(k), IRA, pension), health savings (HSA, FSA), education savings (529), crypto and other asset. Liabilities: credit card, line of credit (a HELOC, an overdraft line), loan, mortgage and other debt." },
 	chart: { label: L.chart, type: "select" as const, options: { vocabulary: "charts" }, describe: `Whose books it is in (Vocabulary "charts"): the person's or a company's. It can move only before it has ${N.entries}.` },
 	opening: { label: L.opening, type: "money" as const, describe: `What was in it on its opening date, ${MONEY}; negative for what is owed, as on a credit card or a loan ("-830.00 USD"). Kept as an opening entry against the Opening balances of its ${N.chart}.` },
 	opened: { label: L.opened, type: "datetime" as const, time: false, describe: `The day its opening balance was true: no ${N.entry} can be before it.` },
@@ -143,7 +143,7 @@ export const ui = declarePlugin({
 						portions: { describe: `Its one income or expense ${N.posting}'s attribution has several ${N.portions}: the drawer lists them.` },
 						category: { describe: `It has income or expense ${N.postings} to attribute.` },
 						suggested: { describe: `It looks like it pays an open ${N.obligation} (same ${N.counterparty}, about the amount outstanding, near the due day): its drawer's Settles names it, and Settle it confirms.` },
-						splittable: { describe: `The ${N.obligation} it looks like it pays repays a loan (World's ${N.schedule} says which), and a ${N.account} of kind Loan is linked to that arrangement: its drawer's Settles says how ${L.settleSplit} would divide it into interest, principal and escrow.` },
+						splittable: { describe: `The ${N.obligation} it looks like it pays repays a loan (World's ${N.schedule} says which), and a ${N.account} of kind Loan or Mortgage is linked to that arrangement: its drawer's Settles says how ${L.settleSplit} would divide it into interest, principal and escrow.` },
 						world: { describe: WORLD_FACT },
 					},
 					forms: ["transaction", "transfer"],
@@ -157,7 +157,7 @@ export const ui = declarePlugin({
 			},
 		},
 		[surface(ACCOUNTS)]: {
-			purpose: `${N.Accounts} (checking, savings, credit cards, cash, loans), grouped by ${N.chart}, each with its balance and cleared balance, and the total of each ${N.chart}.`,
+			purpose: `${N.Accounts} (bank, cash, investment, retirement, credit card, loan and mortgage accounts) by ${N.chart}, with balance, cleared balance and each ${N.chart}'s total.`,
 			filters: {
 				chart: { label: L.chart, options: { vocabulary: "charts" } },
 				kind: { label: L.kind, options: KIND_OPTIONS },
