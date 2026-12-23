@@ -493,6 +493,22 @@ export class Money {
 		return this.reorder(this.charts(), id, up, CHART);
 	}
 
+	/** Moves a chart to just before another (null: to the end), as a drag in Settings' sidebar does; undefined when it stays. */
+	moveChartBefore(id: number, before: number | null): { from: number; to: number } | undefined {
+		const list = this.charts();
+		const at = list.findIndex((c) => c.id === id);
+		if (at < 0) throw new Invalid("That is no longer here.");
+		if (before === id) return undefined;
+		const orders = list.map((c) => c.order).sort((a, b) => a - b);
+		const [moving] = list.splice(at, 1);
+		const to = before === null ? list.length : list.findIndex((c) => c.id === before);
+		if (to < 0) throw new Invalid("That is no longer here.");
+		list.splice(to, 0, moving);
+		if (to === at) return undefined;
+		this.store.transaction(() => list.forEach((c, i) => c.order !== orders[i] && this.store.change<ChartState>(CHART, c.id, { order: orders[i] }, this.now())));
+		return { from: at + 1, to: to + 1 };
+	}
+
 	private reorder<S extends { order: number }>(list: Current<S>[], id: number, up: boolean, type: string): { from: number; to: number } | undefined {
 		const at = list.findIndex((x) => x.id === id);
 		if (at < 0) throw new Invalid("That is no longer here.");

@@ -4,9 +4,9 @@
 // currency. Journal entries (each seen from one financial account: a register with running
 // balances), Financial accounts (by chart, with balances), Counterparties, Monetary obligations
 // (what's overdue and due soon first) and Settings (charts of accounts and ledger accounts).
-import { typed, type Context, type Dialog, type Node, type Row, type TypedValue, type View } from "@toolbelt/sdk";
+import { HUES, typed, type Context, type Dialog, type Node, type Row, type TypedValue, type View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
-import { accountFacts, ACCOUNTS, ARCHIVED, chartFacts, COUNTERPARTIES, DATE_RANGES, expectedFacts, ledgerFacts, OBLIGATIONS, obligationFacts, TRANSACTIONS, transactionFacts, ui, UNCLASSIFIED, UPCOMING } from "./declared";
+import { accountFacts, ACCOUNTS, ARCHIVED, chartFacts, CHARTS_SIDEBAR, COUNTERPARTIES, DATE_RANGES, expectedFacts, ledgerFacts, OBLIGATIONS, obligationFacts, TRANSACTIONS, transactionFacts, ui, UNCLASSIFIED, UPCOMING } from "./declared";
 import { ACCOUNT_KIND_LABELS, ACCOUNT_KIND_SECTIONS, DIRECTION_LABELS, L, LEDGER_TYPE_LABELS, N, STATUS_LABELS } from "./labels";
 import { repaymentOn } from "./loans";
 import {
@@ -1446,21 +1446,6 @@ export function obligationsPage(n: Names, view: View, ctx: Context, draft: Draft
 
 // ── Settings ────────────────────────────────────────────────────────────
 
-function chartRow(n: Names, ch: Chart, at: number, total: number): Row {
-	const uses = n.m.chartUses(ch.id);
-	const c = n.m.chartCurrency(ch.id);
-	return ui.row("charts", {
-		id: String(ch.id),
-		facts: chartFacts({ used: uses.accounts + uses.entries + uses.obligations > 0, first: at === 0, last: at === total - 1, only: total === 1 }),
-		cells: {
-			name: { text: ch.name, icon: "book-open" },
-			entity: ch.entity !== null || ch.entityName ? { text: entityWords(n, ch), icon: ch.entity !== null ? "box" : "user" } : muted("—"),
-			currency: { text: c.code, sub: c.name, ...(n.m.currencyFixed(ch.id) && { marks: [{ icon: "lock", tooltip: L.currencyFixed }] }) },
-			count: uses.accounts,
-		},
-	});
-}
-
 /** A top-level ledger account's row, with the ones under it nested (`children`), so they are indented under it. */
 function ledgerTree(n: Names, l: Ledger, uses: Map<number, number>, ctx: Context): Row {
 	const kids = n.m.childrenOf(l.id);
@@ -1491,7 +1476,7 @@ function ledgerRow(n: Names, l: Ledger, used: number, siblings: Ledger[], ctx: C
 		id: String(l.id),
 		// Its header's + adds an income or expense one there; the others come with their accounts or charts.
 		// One under a parent account is nested in its parent's row and takes its group.
-		...(top && { group: [{ id: `${l.chart}:${l.type}`, label: n.charts.size > 1 ? `${chartName(n, l.chart)} · ${type.plural}` : type.plural, icon: LEDGER_TYPES.find((t) => t.value === l.type)!.icon, ...(!isCategoryType(l.type) && { add: false }) }] }),
+		...(top && { group: [{ id: `${l.chart}:${l.type}`, label: type.plural, icon: LEDGER_TYPES.find((t) => t.value === l.type)!.icon, ...(!isCategoryType(l.type) && { add: false }) }] }),
 		facts,
 		cells: {
 			name: { text: l.name, icon: account ? accountKind(account.kind).icon : l.system ? "cog" : children ? "folder" : "tag", ...(l.system && { tone: "muted" as const }) },
@@ -1505,34 +1490,29 @@ function ledgerRow(n: Names, l: Ledger, used: number, siblings: Ledger[], ctx: C
 				values: { name: l.name, ...(!fixed && top && { type: l.type === "income" ? "income" : "expense" }), ...(!fixed && !children && { parent: idText(l.parent) }) },
 				fields: { name: { heading: true, placeholder: L.name }, ...(!fixed && top && { type: SEGMENTED }), ...(!fixed && !children && { parent: { placeholder: "None: top level", description: `A parent account holds ${N.ledgers} of its type, one level deep.` } }) },
 			}),
-			{ type: "text", text: [...(n.charts.size > 1 ? [`In ${chartName(n, l.chart)}.`] : []), about, uses].filter(Boolean).join(" "), tone: "muted" },
+			{ type: "text", text: [about, uses].filter(Boolean).join(" "), tone: "muted" },
 			...history(ctx, l.id, l.created),
 		],
 	});
 }
 
 function chartDialog(n: Names, d: ChartDraft) {
-	const editing = d.id !== undefined ? n.m.chart(d.id) : undefined;
-	const locked = !!editing && n.m.currencyFixed(editing.id);
 	// A reporting entity chosen from World brings its name: the name field is for one that isn't there.
-	const facts = { ...(locked && { locked: true }), ...(d.entity && { worldEntity: true }) };
+	const facts = { ...(d.entity && { worldEntity: true }) };
 	return ui.dialog("chart", {
-		values: { title: editing ? L.editChartTitle.replace("{name}", editing.name) : L.newChartTitle },
 		facts,
 		submit: { label: L.save },
-		...(!editing
-			? { description: `A ${N.chart} keeps one ${N.entity}'s books (a company's), with its own ${N.ledgers}, in one currency.` }
-			: locked && { description: `Its books are in ${n.m.chartCurrency(editing.id).code}: the currency is fixed once it has ${N.entries} or ${N.obligations}.` }),
+		description: `A ${N.chart} keeps one ${N.entity}'s books (a company's), with its own ${N.ledgers}, in one currency.`,
 		children: [
 			...errorText(d.error),
 			ui.form("chart-draft", {
 				facts,
-				values: { name: d.name, entity: d.entity, ...(!d.entity && { entityName: d.entityName }), ...(!locked && { currency: d.currency }) },
+				values: { name: d.name, entity: d.entity, ...(!d.entity && { entityName: d.entityName }), currency: d.currency },
 				fields: {
 					name: { placeholder: "Acme Ltd", autofocus: true, description: "What Money calls these books." },
 					entity: { placeholder: n.w.connected() ? "Choose from World…" : "World isn't connected", description: "Whose books these are: you, or a company." },
 					...(!d.entity && { entityName: { placeholder: "Acme Ltd", description: n.w.connected() ? "Whose books, if they aren't in World." : "Whose books these are, by name." } }),
-					...(!locked && { currency: { placeholder: "USD, EUR, GBP…", description: `Every amount in its books. Fixed once it has ${N.entries}.` } }),
+					currency: { placeholder: "USD, EUR, GBP…", description: `Every amount in its books. Fixed once it has ${N.entries}.` },
 				},
 			}),
 		],
@@ -1567,45 +1547,76 @@ function ledgerMoveDialog(n: Names, d: LedgerMoveDraft) {
 	});
 }
 
-export function settingsPage(n: Names, draft: Draft | undefined, ctx: Context): Node {
+/** The chart of accounts Settings shows: the sidebar's chosen one (`view.sidebar.charts`), else the first. */
+export function chosenChart(n: Names, view: View | undefined): Chart {
+	const charts = [...n.charts.values()];
+	const id = view?.sidebar?.[CHARTS_SIDEBAR];
+	return charts.find((c) => String(c.id) === id) ?? charts[0];
+}
+
+export function settingsPage(n: Names, draft: Draft | undefined, ctx: Context, view: View | undefined): Node {
 	const { m } = n;
 	const charts = [...n.charts.values()];
-	const ledgers = m.ledgers();
+	const all = m.ledgers();
 	const uses = new Map<number, number>();
 	for (const e of m.store.all<{ postings: Posting[]; opening: number | null }>("entry")) if (e.opening === null) for (const p of new Set(e.postings.map((x) => x.ledger))) uses.set(p, (uses.get(p) ?? 0) + 1);
 	for (const p of n.counterparties.values()) if (p.ledger !== null) uses.set(p.ledger, (uses.get(p.ledger) ?? 0) + 1);
 	const codes = [...new Set(charts.map((ch) => n.cur(ch.id)))];
+	// The sidebar: every chart of accounts, in the person's order, with how many ledger accounts it has.
+	const items = charts.map((ch, i) => {
+		const u = m.chartUses(ch.id);
+		return ui.sidebarItem(CHARTS_SIDEBAR, {
+			id: String(ch.id),
+			title: ch.name,
+			icon: "book-open",
+			count: all.filter((l) => l.chart === ch.id).length,
+			hue: HUES[(ch.id * 5) % HUES.length],
+			facts: chartFacts({ used: u.accounts + u.entries + u.obligations > 0, first: i === 0, last: i === charts.length - 1, only: charts.length === 1 }),
+		});
+	});
+	// Beside it, the chosen one: its name, entity and currency (saved as they change), what it holds, and its ledger accounts.
+	const ch = chosenChart(n, view);
+	const u = m.chartUses(ch.id);
+	const locked = m.currencyFixed(ch.id);
+	const c = m.chartCurrency(ch.id);
+	const ledgers = all.filter((l) => l.chart === ch.id);
+	const facts = { ...(locked && { locked: true }), ...(ch.entity !== null && { worldEntity: true }) };
 	return {
 		type: "page",
-		summary: `${plural(charts.length, N.chart, N.charts)} in ${listWords(codes)} · ${plural(ledgers.length, N.ledger, N.ledgers)}`,
+		summary: `${plural(charts.length, N.chart, N.charts)} in ${listWords(codes)} · ${plural(all.length, N.ledger, N.ledgers)}`,
+		facts,
+		sidebar: { id: CHARTS_SIDEBAR, title: N.Charts, items, actions: ui.sidebarActions(CHARTS_SIDEBAR), add: ui.action("new-chart"), reorder: true },
 		children: [
+			ui.form("chart", {
+				appearance: "inline",
+				facts,
+				values: { name: ch.name, entity: ch.entity ?? "", ...(ch.entity === null && { entityName: ch.entityName }), ...(!locked && { currency: ch.currency }) },
+				fields: {
+					name: { heading: true, placeholder: L.name },
+					entity: { placeholder: n.w.connected() ? "Choose from World…" : "World isn't connected" },
+					...(ch.entity === null && { entityName: { placeholder: "Whose books, by name" } }),
+					...(!locked && { currency: { placeholder: "USD, EUR, GBP…" } }),
+				},
+			}),
 			{
-				type: "card",
-				id: "charts",
-				title: N.Charts,
-				description: `Each ${N.chart} keeps one ${N.entity}'s books, yours or a company's, in its own currency. Money between two of them is a transfer that each books on its own side. Numbers and dates follow your region in ToolBelt's Settings → Language & region.`,
-				actions: [ui.action("new-chart")],
-				children: [
-					{
-						type: "table",
-						id: "charts",
-						columns: [
-							{ key: "name", title: L.chart, grow: true, minWidth: 140 },
-							{ key: "entity", title: L.entity, width: 170, optional: true, priority: 8 },
-							{ key: "currency", title: L.currency, width: 110, optional: true, priority: 6, fold: true },
-							{ key: "count", title: N.Accounts, align: "right", width: 140, optional: true, priority: 9 },
-						],
-						actions: ui.rowActions("charts"),
-						rows: charts.map((ch, i) => chartRow(n, ch, i, charts.length)),
-						empty: { title: `No ${N.charts}`, icon: "book-open" },
-					},
+				type: "text",
+				text: `${locked ? `Its books are in ${c.code} (${c.name}): the currency is fixed once it has ${N.entries} or ${N.obligations}.` : `Its books are in ${c.code} (${c.name}) until it has ${N.entries}.`} Numbers and dates follow your region in ToolBelt's Settings → Language & region.`,
+				tone: "muted",
+			},
+			{
+				type: "stats",
+				items: [
+					{ label: N.Ledgers, value: typed.number(ledgers.length) },
+					{ label: N.Accounts, value: typed.number(u.accounts) },
+					{ label: N.Entries, value: typed.number(u.entries) },
+					{ label: N.Obligations, value: typed.number(u.obligations) },
 				],
 			},
 			{
 				type: "card",
 				id: "ledgers",
 				title: N.Ledgers,
-				description: `What money comes in for and goes out on (income and expense), the ${N.accounts}' own, and the system ones each ${N.chart} has, in the order choices list them.`,
+				description: `What money comes in for and goes out on (income and expense), the ${N.accounts}' own, and the system ones every ${N.chart} has, in the order choices list them.`,
 				actions: [ui.action("new-ledger")],
 				children: [
 					{

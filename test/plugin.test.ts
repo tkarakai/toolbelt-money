@@ -13,7 +13,7 @@ import { moneyPlugin } from "../src/plugin";
 import { SAMPLE_ACCOUNTS, SAMPLE_COUNTERPARTIES, SAMPLE_RECEIPTS, SAMPLE_TRANSACTIONS, SAMPLE_TRANSFERS } from "../src/sample";
 import { Store } from "../src/store";
 
-const CAPS = ["ui.core", "agent.declared-map", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "agent.required-fields", "services", "services.changes", "ui.typed-values", "preferences", "agent.preview-summary", "ui.segmented-field", "ui.date-styles", "ui.group-add"];
+const CAPS = ["ui.core", "agent.declared-map", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "agent.required-fields", "services", "services.changes", "ui.typed-values", "preferences", "agent.preview-summary", "ui.segmented-field", "ui.date-styles", "ui.group-add", "ui.page-sidebar"];
 const AGENT = "agent-1";
 const T = surface(TRANSACTIONS);
 const A = surface(ACCOUNTS);
@@ -126,6 +126,12 @@ const titles = (s: string = T, id?: string) => rowsOf(table(s, id).rows).map((r:
 const rowsTitled = (s: string, title: string, id?: string) => rowsOf(table(s, id).rows).filter((r: any) => text(r.cells[titleKey(s)]) === title);
 const row = (s: string, title: string, id?: string) => rowsTitled(s, title, id)[0];
 const event = (s: string, name: string, payload?: unknown) => host!.event(s, name, payload);
+/** Settings' sidebar of charts of accounts, as the person's screen shows it. */
+const sidebar = (instance?: string) => host!.sidebar(S, instance)!;
+const chartTitles = () => sidebar().items.map((i) => i.title);
+const chartItem = (title: string) => sidebar().items.find((i) => i.title === title)!;
+/** The chosen chart's form above its ledger accounts. */
+const chartForm = (instance?: string) => walk(tree(S, instance)).find((n) => n.type === "form" && n.id === "chart");
 const agentEvent = (s: string, name: string, payload?: unknown) => host!.event(s, name, payload, { instance: AGENT, origin: "agent", agent: "Claude Code" });
 const card = (pane: any[], title: string): any => pane.find((n) => n.type === "card" && n.title === title);
 const fields = (form: any) => Object.fromEntries(form.fields.map((f: any) => [f.id, f.value]));
@@ -154,7 +160,8 @@ test("a new Money shows empty screens, says to add an account first, and has the
 	expect(table(T).empty).toMatchObject({ title: "Add a financial account first", icon: "landmark" });
 	expect(tree(T).summary).toBe("0 journal entries · In $0.00 · Out $0.00");
 	expect(table(A).rows).toEqual([]);
-	expect(titles(S, "charts")).toEqual(["Personal"]);
+	expect(chartTitles()).toEqual(["Personal"]);
+	expect(sidebar().selected).toBe(chartItem("Personal").id);
 	expect(titles(S, "ledgers").slice(0, 5)).toEqual(["Uncategorized income", "Salary", "Interest", "Gifts received", "Other income"]);
 	expect(tree(S).summary).toBe("1 chart of accounts in USD · 30 ledger accounts");
 });
@@ -979,30 +986,25 @@ test("counterparties list with their default category and use; New, the drawer a
 
 test("Settings: each chart of accounts has its currency, the person's for a new one, fixed once it has journal entries", async () => {
 	await start(books, { preferences: { region: "DE", currency: "EUR" } });
-	const personal = () => row(S, "Personal", "charts");
-	// The person's chart has entries: its currency stays, and the table says so.
-	expect(personal().cells.currency).toEqual({ text: "USD", sub: "US Dollar", marks: [{ icon: "lock", tooltip: "Fixed: it has journal entries or monetary obligations" }] });
-	await event(S, "edit-chart", { rowId: personal().id });
-	expect(tree(S).dialog.facts).toEqual({ locked: true, worldEntity: true });
-	expect(fields(dialogFormOf(S))).not.toHaveProperty("currency");
-	await event(S, "dialog-close", {});
-	expect((await agentEvent(S, "edit-chart", { rowId: personal().id })).error).toBeUndefined();
-	await agentEvent(S, "field", { form: "chart-draft", field: "currency", value: "EUR" });
-	expect((await agentEvent(S, "save-chart", { dialog: "chart" })).error).toBe("Personal has journal entries or monetary obligations in USD: its currency stays.");
-	// A new chart starts in the person's currency, and takes another until it is used.
-	await event(S, "new-chart", {});
+	// The person's chart has entries: its currency stays, and the page says so.
+	expect(tree(S).facts).toEqual({ locked: true, worldEntity: true });
+	expect(fields(chartForm())).not.toHaveProperty("currency");
+	expect(walk(tree(S)).some((n) => n.type === "text" && String(n.text).startsWith("Its books are in USD (US Dollar): the currency is fixed"))).toBe(true);
+	expect((await agentEvent(S, "field", { form: "chart", field: "currency", value: "EUR" })).error).toBeDefined();
+	// A new chart (the sidebar's "+") starts in the person's currency, and takes another until it is used.
+	expect(sidebar().add?.id).toBe("new-chart");
+	await host!.itemAction(S, "new-chart", null);
 	expect(fields(dialogFormOf(S))).toMatchObject({ currency: "EUR" });
 	await draft(S, "chart-draft", "name", "Harbor rentals");
 	await draft(S, "chart-draft", "currency", "gbp");
 	expect((await event(S, "save-chart", { dialog: "chart" })).error).toBeUndefined();
-	const rentals = () => row(S, "Harbor rentals", "charts");
-	expect(rentals().cells.currency).toEqual({ text: "GBP", sub: "Pound Sterling" });
-	await event(S, "edit-chart", { rowId: rentals().id });
-	await draft(S, "chart-draft", "currency", "yen");
-	expect((await event(S, "save-chart", { dialog: "chart" })).records).toEqual([{ row: rentals().id, field: "Currency", from: "GBP", to: "JPY" }]);
-	await event(S, "edit-chart", { rowId: rentals().id });
-	expect((await draft(S, "chart-draft", "currency", "dollars")).error).toContain("isn't a currency ToolBelt knows");
-	await event(S, "dialog-close", {});
+	// Settings shows the new one.
+	const rentals = chartItem("Harbor rentals");
+	expect(sidebar().selected).toBe(rentals.id);
+	expect(fields(chartForm())).toMatchObject({ name: "Harbor rentals", currency: "GBP" });
+	expect(tree(S).facts).toEqual({});
+	expect((await event(S, "field", { form: "chart", field: "currency", value: "yen" })).records).toEqual([{ row: rentals.id, field: "Currency", from: "GBP", to: "JPY" }]);
+	expect((await event(S, "field", { form: "chart", field: "currency", value: "dollars" })).error).toContain("isn't a currency ToolBelt knows");
 	expect(tree(S).summary).toBe("2 charts of accounts in USD and JPY · 45 ledger accounts");
 });
 
@@ -1120,9 +1122,11 @@ test("without ui.segmented-field, In or out is a dropdown with the same options"
 	expect(dialogForm().fields.find((f: any) => f.id === "flow")).not.toHaveProperty("appearance");
 });
 
-test("Settings: charts of accounts, with New (a business's categories), Edit, Move and Delete", async () => {
+test("Settings: a sidebar of charts of accounts, with New (a business's categories), their details in place, Move, drag and Delete", async () => {
 	await start(books);
-	await event(S, "new-chart", {});
+	const personal = chartItem("Personal");
+	expect(personal.actions).toEqual([]);
+	await host!.itemAction(S, "new-chart", null);
 	expect(tree(S).dialog.id).toBe("chart");
 	await draft(S, "chart-draft", "entity", "Northwind Studio");
 	// The entity comes from World with its name: the field for a name without World goes.
@@ -1130,31 +1134,63 @@ test("Settings: charts of accounts, with New (a business's categories), Edit, Mo
 	expect(fields(dialogFormOf(S))).not.toHaveProperty("entityName");
 	expect(tree(S).dialog.facts).toEqual({ worldEntity: true });
 	expect((await event(S, "save-chart", { dialog: "chart" })).error).toBeUndefined();
-	expect(titles(S, "charts")).toEqual(["Personal", "Northwind Studio"]);
-	expect(text(row(S, "Northwind Studio", "charts").cells.entity)).toBe("Northwind Studio");
-	expect(table(S, "ledgers").rows.some((r: any) => text(r.cells.name) === "Salaries" && r.group[0].label === "Northwind Studio · Expenses")).toBe(true);
-	const studio = row(S, "Northwind Studio", "charts");
-	await event(S, "move-chart-up", { rowId: studio.id });
-	expect(titles(S, "charts")).toEqual(["Northwind Studio", "Personal"]);
-	await event(S, "edit-chart", { rowId: studio.id });
-	await draft(S, "chart-draft", "name", "Northwind Studio Ltd");
-	expect((await event(S, "save-chart", { dialog: "chart" })).records).toEqual([{ row: studio.id, field: "Name", from: "Northwind Studio", to: "Northwind Studio Ltd" }]);
+	expect(chartTitles()).toEqual(["Personal", "Northwind Studio"]);
+	const studio = chartItem("Northwind Studio");
+	// The new one is shown: its details, and its own ledger accounts grouped by type alone.
+	expect(sidebar().selected).toBe(studio.id);
+	expect(studio.count).toBe(13);
+	expect(fields(chartForm())).toMatchObject({ name: "Northwind Studio", entity: "5" });
+	expect(fields(chartForm())).not.toHaveProperty("entityName");
+	expect(row(S, "Salaries", "ledgers").group[0].label).toBe("Expenses");
+	expect(titles(S, "ledgers")).not.toContain("Groceries");
+	// Its menu: Delete while unused, Move up as it is last.
+	expect(studio.actions).toEqual(["delete-chart", "move-chart-up"]);
+	await host!.itemAction(S, "move-chart-up", studio.id);
+	expect(chartTitles()).toEqual(["Northwind Studio", "Personal"]);
+	// A drag puts it before another, or at the end.
+	expect((await host!.reorderItem(S, studio.id, null)).records).toEqual([{ row: studio.id, field: "Order", from: "1", to: "2" }]);
+	expect(chartTitles()).toEqual(["Personal", "Northwind Studio"]);
+	expect((await host!.reorderItem(S, studio.id, null)).unchanged).toBe(true);
+	expect(withMoney((m) => m.charts().map((c) => c.name))).toEqual(["Personal", "Northwind Studio"]);
+	// Its details save as they change.
+	expect((await event(S, "field", { form: "chart", field: "name", value: "Northwind Studio Ltd" })).records).toEqual([{ row: studio.id, field: "Name", from: "Northwind Studio", to: "Northwind Studio Ltd" }]);
+	expect(chartTitles()).toEqual(["Personal", "Northwind Studio Ltd"]);
+	// Without World's entity, its last name stays and can be changed.
+	expect((await event(S, "field", { form: "chart", field: "entity", value: "" })).error).toBeUndefined();
+	expect(fields(chartForm())).toMatchObject({ entity: "", entityName: "Northwind Studio" });
+	expect((await event(S, "field", { form: "chart", field: "entityName", value: "Northwind Studio Ltd" })).records).toEqual([{ row: studio.id, field: "Reporting entity", from: "Northwind Studio", to: "Northwind Studio Ltd" }]);
+	// Choosing another shows it; an agent's choice is its own.
+	await host!.selectItem(S, personal.id);
+	expect(fields(chartForm())).toMatchObject({ name: "Personal" });
+	expect(titles(S, "ledgers")).toContain("Groceries");
+	// An agent moves one from its own screen, with its own choice of chart.
+	const asAgent = { instance: AGENT, origin: "agent" as const, agent: "Claude Code" };
+	await host!.open(S, AGENT);
+	expect(sidebar(AGENT).selected).toBe(personal.id);
+	expect((await host!.itemAction(S, "move-chart-up", studio.id, asAgent)).error).toBeUndefined();
+	expect(chartTitles()).toEqual(["Northwind Studio Ltd", "Personal"]);
+	expect((await host!.reorderItem(S, studio.id, null, asAgent)).error).toBeUndefined();
+	expect(chartTitles()).toEqual(["Personal", "Northwind Studio Ltd"]);
+	expect(sidebar().selected).toBe(personal.id);
 	// Another chart for the same reporting entity is refused.
-	await event(S, "new-chart", {});
-	await draft(S, "chart-draft", "entity", "Northwind Studio");
-	await draft(S, "chart-draft", "name", "Studio again");
+	await host!.itemAction(S, "new-chart", null);
+	await draft(S, "chart-draft", "entity", "Me");
+	await draft(S, "chart-draft", "name", "Me again");
 	expect((await event(S, "save-chart", { dialog: "chart" })).error).toBeDefined();
 	await event(S, "dialog-close", {});
-	expect((await event(S, "delete-chart", { rowId: studio.id })).error).toBeUndefined();
-	expect(titles(S, "charts")).toEqual(["Personal"]);
-	expect(row(S, "Personal", "charts").actions).toEqual(["edit-chart"]);
+	// Deleting the chart shown shows the one before it.
+	await host!.selectItem(S, studio.id);
+	expect((await host!.itemAction(S, "delete-chart", studio.id)).error).toBeUndefined();
+	expect(chartTitles()).toEqual(["Personal"]);
+	expect(sidebar().selected).toBe(personal.id);
+	expect(chartItem("Personal").actions).toEqual([]);
 });
 
 test("Settings: categories, grouped by chart and type, with New, a drawer, Move and Delete (moving what used it)", async () => {
 	await start(books);
 	// An income or expense group's header adds one there: the dialog opens with its chart and type.
 	const income = row(S, "Salary", "ledgers").group[0];
-	expect(tree(S).children[1].children[0].groupAdd.id).toBe("new-ledger");
+	expect(table(S, "ledgers").groupAdd.id).toBe("new-ledger");
 	expect(row(S, "Opening balances", "ledgers").group[0].add).toBe(false);
 	expect(income.add).toBeUndefined();
 	expect((await event(S, "new-ledger", { table: "ledgers", groups: [income.id] })).error).toBeUndefined();
@@ -1969,7 +2005,7 @@ test("a sandboxed profile starts with the fictional sample once; receipts only s
 	expect(table(A).rows).toHaveLength(SAMPLE_ACCOUNTS.filter((a) => !a.archived).length);
 	expect(table(C).rows).toHaveLength(SAMPLE_COUNTERPARTIES.length);
 	expect(table(T).rows).toHaveLength(SAMPLE_TRANSACTIONS.length + SAMPLE_TRANSFERS.length);
-	expect(titles(S, "charts")).toEqual(["Personal", "Northwind Studio Ltd"]);
+	expect(chartTitles()).toEqual(["Personal", "Northwind Studio Ltd"]);
 	expect(table(O).rows.map((r: any) => text(r.cells.status))).toEqual(["Overdue", "Partly settled"]);
 	const garage = row(T, "Northside Garage");
 	const receipts = card(garage.pane, "Documents").children[0].items;
