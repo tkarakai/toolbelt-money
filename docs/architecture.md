@@ -26,6 +26,8 @@ in one currency.
 | `src/schedules.ts` | World's commitment schedules and deposits read into occurrences for each chart: roles on a day, shares, segments, keys, the day a payment is late. |
 | `src/loans.ts` | A loan payment's parts (escrow, a month's interest, principal) in exact minor units, and what a schedule repays as World says it. |
 | `src/store.ts` | The SQLite database: records and their revisions (World's store), and World's names last seen. |
+| `src/upgrade.ts` | Upgrades money.sqlite from an older data schema, one step per schema. |
+| `src/migrate.ts` | The manifest's migration entry (`migrate.js`): runs `upgrade.ts` on ToolBelt's staged data. |
 | `src/sample.ts` | The fictional data a sandboxed profile starts with. |
 
 ## Glossary
@@ -83,7 +85,7 @@ savepoints and roll back with the outer one.
 
 | Table | Columns |
 | --- | --- |
-| `meta` | `key`, `value`: `schema`, the data schema (1), checked on open; `seeded`, set once the person's chart is made; `personal-chart`, that chart's id; `self-linked`, set once the person's chart took World's Me |
+| `meta` | `key`, `value`: `schema`, the data schema (2), checked on open; `seeded`, set once the person's chart is made; `personal-chart`, that chart's id; `self-linked`, set once the person's chart took World's Me |
 | `record` | `id` (one AUTOINCREMENT sequence across types: a deleted id is never reused), `type` (`chart`, `ledger`, `account`, `counterparty`, `entry`, `attribution`, `document`, `obligation`, `settlement`, `adjustment`, `expected`), `created` (epoch ms) |
 | `revision` | `record`, `rev` (1, 2, …), `state` (JSON, keys sorted), `valid_from`, `recorded_at` |
 | `seen` | `id` (World's), `name`, `type`, `at`: the names World last gave what Money links to. Not facts: changed in place |
@@ -94,9 +96,11 @@ it and `valid_from` the local day it became true (an entry's day, an account's o
 null. Deleting a record deletes it and its revisions for good. ToolBelt's per-record History
 (90 days, revertible) sits beside this.
 
-Money is unreleased: data schema 1 is this model, and a data schema change after the first release
-needs a new `data.schema`, an upgrade step and a manifest migration entry (`migrate.js`, as World
-builds it from `src/migrate.ts`).
+The store refuses a data schema other than the one the code reads. ToolBelt runs the manifest's
+migration entry (`migrate.js`, built from `src/migrate.ts`) on a staged copy of the data before a new
+version starts; `src/upgrade.ts` upgrades it in one transaction. A data schema change needs a new
+`data.schema`, a step there and a fixture written by the released version before it. Schema 1 (0.1.0
+to 0.4.0) → 2: every chart gets its Investment gains & losses.
 
 ### Currency and amounts
 
@@ -190,13 +194,14 @@ deleted.
 A **ledger account** is `{ chart, name, type, parent, order, system }`. `type` is one of
 `LEDGER_TYPES` (income, expense, asset, liability, equity, each with its normal balance). A
 parent is in the same chart, of the same type, one level deep. Names are unique among siblings.
-Every chart has four **system** ledger accounts (`system`): Opening balances and Between charts
-(Equity), Uncategorized income and Uncategorized expenses. They can be renamed, never deleted, and
+Every chart has five **system** ledger accounts (`system`): Opening balances and Between charts
+(Equity), Uncategorized income, Uncategorized expenses and Investment gains & losses (`gains`,
+Income; a loss is negative). They can be renamed, never deleted, and
 are made again if missing. A posting without a category goes to uncategorized income (a credit)
 or expenses (a debit).
 
-A chart's **income and expense ledger accounts** that aren't system ones are what code calls
-categories (`isCategory`). The person's chart starts with `DEFAULT_CATEGORIES` (25), a new chart
+A chart's **income and expense ledger accounts** that aren't system ones, and Investment gains &
+losses, are what code calls categories (`isCategory`): what an entry can be booked to by choice. The person's chart starts with `DEFAULT_CATEGORIES` (25), a new chart
 with `DEFAULT_BUSINESS_CATEGORIES` (Sales, Interest, Salaries, Rent, …). Screens call a parent a
 **Parent account**. Choices label them "Parent: Name", with " · Chart" after it when there is more
 than one chart (`ledgerLabels`); `categoryNamed` takes a label or a unique name, preferring a chart.
@@ -271,6 +276,14 @@ split's amount is taken up by the posting it's seen from. `cleared` is per posti
 confirms a Cash or Digital wallet account (`clearsItself`), so a posting booked on one is cleared as it
 is saved unless its writer says otherwise, on either side of a transfer and in splits too; moved to
 another account it isn't cleared any more. Changing an account's kind leaves its entries as they are.
+
+**Update value** (`updateValue`) is for accounts whose worth changes without money moving
+(`hasValue`: Brokerage, Retirement, Crypto). The person gives what the account is worth at the end of
+a day; Money books the difference from its balance then (`balanceOn`) as an entry against Investment
+gains & losses, cleared, and classified as about nothing in particular. Such an entry
+(`isValueUpdate`) is titled Value update and never suggested as a settlement. A day before a later
+value update is refused: it would move the value that one set. An ordinary entry added later with an
+earlier day does move it, until the next update. Holdings, prices and realized gains aren't tracked.
 
 A **new entry's defaults** (`withDefaults` in `src/ui.ts`) fill what the person hasn't set in the New
 journal entry dialog, again at each change: In or out by the ledger account; the ledger account by the
@@ -668,7 +681,8 @@ under it), Cleared and Balance, grouped by chart (with its currency when charts 
 kind's section, each chart's and section's total in its header's Balance column; the summary counts them, with the total when one
 chart is in view. Filters: Chart of accounts,
 Kind (in sections with `ui.filter-sections`) and Archive (without it archived accounts are left out; with it only they show). Row actions:
-Archive (A) or Unarchive, revertible; Delete only without journal entries. The drawer: the
+Update value (V) on Brokerage, Retirement and Crypto accounts, whose dialog (Value, Date, Notes) says
+the gain or loss it will book; Archive (A) or Unarchive, revertible; Delete only without journal entries. The drawer: the
 `account` form (Name, Kind, Chart of accounts, Opening balance, Opened, Arrangement in World,
 Notes), Balance and Cleared, and its ten newest journal entries, each opening it on Journal
 entries; New journal entry opens the New journal entry dialog in it.
@@ -776,6 +790,8 @@ interest"). A draft or row Money would refuse is unavailable with Money's reason
 
 `test/store.test.ts`: revisions and both times, unchanged changes, records by type, deletion and
 ids, stable JSON, the schema check, nested transactions rolling back together, and `seen`.
+`test/upgrade.test.ts`: data the released 0.4.0 wrote (`test/fixtures`), upgraded; `scripts/verify-package.ts`
+runs the packaged `migrate.js` on it as ToolBelt does.
 `test/model.test.ts`: amounts and dates written by the person's region with each currency's symbol
 and decimals, currencies by code, each chart's currency (the person's by default, fixed once used,
 messages in it, money refused between currencies), charts and their system ledger accounts, income and expense ledger accounts (defaults, parents, moves,

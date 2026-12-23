@@ -5,7 +5,7 @@
 // Every label is in labels.ts.
 import { declarePlugin, type Facts, type VocabularyEntry } from "@toolbelt/sdk";
 import { ACCOUNT_KIND_LABELS, DIRECTION_LABELS, L, N, SCREENS, STATUS_LABELS, UPCOMING_LABEL } from "./labels";
-import { ACCOUNT_KINDS } from "./model";
+import { ACCOUNT_KINDS, hasValue, type AccountKind } from "./model";
 
 /** The screens, by manifest id, and their surfaces. */
 export const TRANSACTIONS = "transactions";
@@ -49,7 +49,7 @@ const CLASSIFIED =  `On once someone has said what it was for; off is unclassifi
 /** A transaction's facts, which its row's actions, fields and drawer depend on. A true-or-false fact left out is false. */
 export const transactionFacts = (f: { cleared: boolean; transfer: boolean; split: boolean; cross: boolean; portions: boolean; category: boolean; suggested: boolean; splittable: boolean; world: boolean }): Facts =>
 	Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k]) => [k, true]));
-export const accountFacts = (a: { archived: boolean }, used: boolean): Facts => ({ ...(a.archived && { archived: true }), ...(used && { used: true }) });
+export const accountFacts = (a: { archived: boolean; kind: AccountKind }, used: boolean): Facts => ({ ...(hasValue(a.kind) && { valued: true }), ...(a.archived && { archived: true }), ...(used && { used: true }) });
 export const obligationFacts = (o: { void: boolean; estimate?: boolean; occurrence: string | null; autopay?: boolean }, settled: boolean, paid: boolean, grace: boolean): Facts => ({
 	...(o.void && { void: true }),
 	...(settled && { settled: true }),
@@ -169,6 +169,7 @@ export const ui = declarePlugin({
 					facts: {
 						archived: { describe: "Archived: kept, out of the way, out of the total. The Archive filter shows archived ones only." },
 						used: { describe: `It has ${N.entries}: it can be archived, not deleted.` },
+						valued: { describe: `Its worth changes without money moving (Brokerage, Retirement, Crypto): ${L.updateValue} records it.` },
 					},
 					forms: ["account"],
 				},
@@ -265,6 +266,8 @@ export const ui = declarePlugin({
 		// ── Accounts ──
 		"new-account": { effect: "view", label: L.newAccount, on: `toolbar:${ACCOUNTS}`, opens: "account-new", icon: "plus", primary: true, key: "n", describe: `Adds a ${N.account}. It opens the ${L.newAccount} dialog, whose Save adds it.` },
 		"save-account": { effect: "write", describe: `The ${L.newAccount} dialog's Save: adds the ${N.account} and its opening balance.` },
+		"update-value": { effect: "view", label: L.updateValue, on: "rows:accounts", when: { valued: true, archived: false }, opens: "account-value", icon: "trending-up", key: "v", describe: `Records what it is worth on a day, as its statement says. It opens the ${L.updateValue} dialog, whose Save books the difference from its balance to Investment gains & losses. Money paid in or out is a ${N.entry} or ${N.transfer} instead, added first.` },
+		"save-value": { effect: "write", preview: true, describe: `The ${L.updateValue} dialog's Save: adds the ${N.entry} for the gain or loss.` },
 		archive: { effect: "write", label: L.archive, on: "rows:accounts", when: { archived: false }, icon: "archive", key: "a", revertible: true, describe: `Keeps it with its ${N.entries}, out of the way and out of the total (a closed account).` },
 		unarchive: { effect: "write", label: L.unarchive, on: "rows:accounts", when: { archived: true }, icon: "archive-restore", key: "a", revertible: true },
 		"delete-account": { effect: "destructive", label: L.delete, on: "rows:accounts", when: { used: false }, confirm: `Delete this ${N.account} for good, with its opening balance?`, icon: "trash-2", tone: "destructive", describe: `Deletes a ${N.account} with no ${N.entries}. One with ${N.entries} is archived instead.` },
@@ -312,6 +315,7 @@ export const ui = declarePlugin({
 		"document-new": { title: "{title}", forms: ["document-draft"], submit: ["save-document"] },
 		"document-edit": { title: L.editReceiptTitle, forms: ["document-draft"], submit: ["save-document-edit"] },
 		"account-new": { title: L.newAccount, forms: ["account-draft"], submit: ["save-account"] },
+		"account-value": { title: L.updateValue, forms: ["value-draft"], submit: ["save-value"] },
 		"counterparty-new": { title: L.newCounterpartyTitle, forms: ["counterparty-draft"], submit: ["save-counterparty"] },
 		"obligation-new": { title: L.newObligationTitle, forms: ["obligation-draft"], submit: ["save-obligation"] },
 		"settle-obligation": { title: L.settleWithTitle, forms: ["settle-obligation-draft"], submit: ["save-settle-obligation"] },
@@ -393,6 +397,14 @@ export const ui = declarePlugin({
 			fields: {
 				posting: { label: L.transaction, type: "select", options: { vocabulary: "settle-postings" }, required: true, describe: `The ${N.posting} that paid it (Vocabulary "settle-postings"): a ${N.entry}'s money in for one owed to the person, out for one they owe, in its ${N.chart}.` },
 				amount: { label: L.amount, type: "money", describe: `How much of it to apply, ${MONEY}; what's outstanding (or what's left of the ${N.entry}) unless set.` },
+			},
+		},
+		"value-draft": {
+			effect: "view",
+			fields: {
+				amount: { label: L.newValue, type: "money", describe: `What the whole ${N.account} is worth, not the change, ${MONEY}.` },
+				date: { label: L.date, type: "datetime", time: false, describe: `The day it was worth that, after that day's ${N.entries}; today unless set, and not before its last value update.` },
+				notes: { label: L.notes, type: "textarea" },
 			},
 		},
 		"adjustment-draft": {

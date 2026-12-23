@@ -147,14 +147,15 @@ test("a new Money has the person's chart with its system accounts and default ca
 	const all = m.ledgers();
 	expect(all.filter((l) => l.system).map((l) => [l.name, l.type])).toEqual([
 		["Uncategorized income", "income"],
+		["Investment gains & losses", "income"],
 		["Uncategorized expenses", "expense"],
 		["Opening balances", "equity"],
 		["Between charts", "equity"],
 	]);
 	const cats = m.categories();
-	expect(cats.length).toBe(DEFAULT_CATEGORIES.reduce((n, c) => n + 1 + (c.children?.length ?? 0), 0));
-	expect(cats.slice(0, 5).map((c) => c.name)).toEqual(["Salary", "Interest", "Gifts received", "Other income", "Home"]);
-	expect([...m.ledgerLabels(cats).values()].slice(4, 6)).toEqual(["Home", "Home: Rent or mortgage"]);
+	expect(cats.length).toBe(DEFAULT_CATEGORIES.reduce((n, c) => n + 1 + (c.children?.length ?? 0), 0) + 1);
+	expect(cats.slice(0, 6).map((c) => c.name)).toEqual(["Salary", "Interest", "Gifts received", "Other income", "Investment gains & losses", "Home"]);
+	expect([...m.ledgerLabels(cats).values()].slice(5, 7)).toEqual(["Home", "Home: Rent or mortgage"]);
 });
 
 test("charts: one per reporting entity, each with its own ledger accounts; labels name the chart once there are several", () => {
@@ -254,6 +255,43 @@ test("Cash and Digital wallet postings are cleared as they are saved, wherever t
 	expect(m.changeEntry(e.id, { notes: "x" })!.after.postings[0].cleared).toBe(true);
 	const split = m.addSplit(m.addTransaction({ account: checking.id, amount: -5_000 }).id, 1, { ledger: cash.ledger, amount: 2_000 })!.after;
 	expect(split.postings.at(-1)).toMatchObject({ ledger: cash.ledger, cleared: true });
+});
+
+test("Update value books the difference from the balance that day against Investment gains & losses", () => {
+	const fund = m.addAccount({ name: "Index fund", kind: "brokerage", opening: 1_000_000, opened: "2026-11-01" });
+	const bank = checking();
+	const gain = m.updateValue({ account: fund.id, value: 1_050_000, date: "2026-11-30" });
+	expect(gain).toMatchObject({ date: "2026-11-30", counterparty: null });
+	expect(lines(gain)).toEqual([["Index fund", 50_000], ["Investment gains & losses", -50_000]]);
+	expect(m.balance(fund.id)).toMatchObject({ balance: 1_050_000, cleared: 1_050_000 });
+	// About nothing in particular: it isn't waiting to be classified.
+	expect(m.portions(gain.id, 2)).toMatchObject([{ amount: -50_000, unclassified: false, subject: null }]);
+	expect(m.isValueUpdate(gain)).toBe(true);
+	// Money paid in is not a gain; a loss is negative income.
+	m.addTransfer({ from: bank.id, to: fund.id, amount: 20_000, date: "2026-12-05" });
+	expect(m.valueChange(fund.id, 1_060_000, "2026-12-10")).toMatchObject({ before: 1_070_000, change: -10_000 });
+	expect(lines(m.updateValue({ account: fund.id, value: 1_060_000, date: "2026-12-10" }))).toEqual([["Index fund", -10_000], ["Investment gains & losses", 10_000]]);
+	// A date before a later update would move the value that one set; the balance on a day counts only entries up to it.
+	expect(() => m.updateValue({ account: fund.id, value: 1, date: "2026-12-09" })).toThrow("Its value was updated on Dec 10, 2026");
+	expect(m.balanceOn(fund, "2026-12-04")).toBe(1_050_000);
+	expect(m.updateValue({ account: fund.id, value: 0, date: "2026-12-10" }).postings[0].amount).toBe(-1_060_000);
+	expect(() => m.updateValue({ account: fund.id, value: 0 })).toThrow("there's nothing to record");
+	expect(() => m.updateValue({ account: fund.id, value: 5, date: "2026-12-20" })).toThrow("can't be after today");
+	expect(() => m.updateValue({ account: bank.id, value: 5 })).toThrow("Everyday checking is checking: only the value of brokerage, retirement or crypto financial accounts changes by itself.");
+	const other = m.addAccount({ name: "Coins", kind: "crypto", opened: "2026-12-01" });
+	expect(() => m.updateValue({ account: other.id, value: 5, date: "2026-11-30" })).toThrow("Coins opened on");
+});
+
+test("Investment gains & losses: every chart has one, chosen like a category, renamed but never deleted, no parent", () => {
+	const gains = m.systemLedger(personal(), "gains");
+	expect(gains.type).toBe("income");
+	const bank = checking();
+	expect(m.addTransaction({ account: bank.id, amount: 900, category: gains.id }).postings[1].ledger).toBe(gains.id);
+	expect(m.changeLedger(gains.id, { name: "Market gains" })!.after.name).toBe("Market gains");
+	expect(() => m.deleteLedger(gains.id)).toThrow("can't be deleted");
+	expect(() => m.addLedger({ chart: personal(), name: "Dividends", type: "income", parent: gains.id })).toThrow("can't hold others");
+	const studio = m.addChart({ name: "Northwind Studio Ltd" });
+	expect(m.systemLedger(studio.id, "gains").id).not.toBe(gains.id);
 });
 
 test("a financial account is metadata on its asset or liability ledger account, with a balanced opening entry", () => {

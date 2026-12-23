@@ -6,6 +6,7 @@
 import { InvalidInput, SUMMARY_LIMITS, type PreviewResult, type PreviewSummary, type SummaryChip } from "@toolbelt/sdk";
 import { L, N, STATUS_LABELS } from "./labels";
 import type { Entry, Obligation } from "./model";
+import { Invalid } from "./store";
 import { splitOf, splitTarget, transactionTitle, type Draft, type Names, type Seen } from "./ui";
 
 /** What a preview reads: the books' names, the dialog's draft and the rows the payload names. */
@@ -71,6 +72,25 @@ function summarize(env: PreviewEnv, name: string, payload: Record<string, unknow
 				// A name Money doesn't know yet adds that counterparty too.
 				changes: who && !known ? [{ field: L.newCounterparty, kind: "add", to: fit(who) }] : [],
 			};
+		}
+		case "save-value": {
+			if (draft?.dialog !== "account-value") return null;
+			if (draft.amount === null) throw new InvalidInput("Give the value first.");
+			try {
+				const { account, before, change } = m.valueChange(draft.account, draft.amount, draft.date);
+				const gains = m.systemLedger(account.chart, "gains").name;
+				return {
+					verb: L.updateValue,
+					icon: "trending-up",
+					tone: "add",
+					item: N.entry,
+					subjects: [{ title: fit(account.name), context: [chip(L.date, m.day(draft.date), "calendar"), chip(L.category, gains, "tag")] }],
+					changes: [{ field: L.newValue, kind: "set", from: m.moneyIn(account.chart, before), to: m.moneyIn(account.chart, draft.amount) }, { field: L.valueChange, kind: "add", to: m.moneyIn(account.chart, change, true) }],
+				};
+			} catch (e) {
+				if (e instanceof Invalid) throw new InvalidInput(e.message);
+				throw e;
+			}
 		}
 		case "save-transfer": {
 			if (draft?.dialog !== "transfer-new") return null;

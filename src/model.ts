@@ -42,10 +42,18 @@ export const ledgerTypeLabel = (t: LedgerType) => LEDGER_TYPE_LABELS[t].label;
 
 /**
  * The ledger accounts every chart has, made with it: opening balances and money between charts
- * (Equity), and where money in or out without a category is booked. Renamable, never deleted.
+ * (Equity), where money in or out without a category is booked, and what investments gained or
+ * lost in value (`gains`, income: a loss is negative). Renamable, never deleted.
  */
 export type SystemRole = keyof typeof SYSTEM_LEDGER_NAMES;
-const SYSTEM_TYPES: Record<SystemRole, LedgerType> = { opening: "equity", between: "equity", "uncategorized-income": "income", "uncategorized-expense": "expense" };
+const SYSTEM_TYPES: Record<SystemRole, LedgerType> = { opening: "equity", between: "equity", "uncategorized-income": "income", "uncategorized-expense": "expense", gains: "income" };
+/** `name`, or with the first number that makes it none of `taken` ("Name 2"). */
+export function freeName(name: string, taken: string[]): string {
+	const used = new Set(taken.map((t) => t.toLowerCase()));
+	let free = name;
+	for (let i = 2; used.has(free.toLowerCase()); i++) free = `${name} ${i}`;
+	return free;
+}
 
 /** A ledger account in a chart, optionally under a parent of the same type (one level deep), in the person's order. */
 export type LedgerState = { chart: number; name: string; type: LedgerType; parent: number | null; order: number; system: SystemRole | null };
@@ -116,6 +124,8 @@ export const ACCOUNT_KINDS: { value: AccountKind; icon: string; type: "asset" | 
 ];
 /** The kinds an employer may pay into: money in starts on Employer contributions. */
 const takesContributions = (k: AccountKind) => k === "retirement" || k === "hsa";
+/** The kinds whose worth changes without money moving: Update value books the difference. */
+export const hasValue = (k: AccountKind) => k === "brokerage" || k === "retirement" || k === "crypto";
 /** The kinds no bank statement confirms: what is booked on them is cleared as it is saved. */
 const clearsItself = (k: AccountKind | undefined) => k === "cash" || k === "wallet";
 /** The kinds a loan's repayment is booked to: Settle and split pays down one of these. */
@@ -430,11 +440,14 @@ export class Money {
 		const order = Math.max(0, ...this.store.all<ChartState>(CHART).map((c) => c.order)) + 1;
 		const chart = this.store.add<ChartState>(CHART, { ...(this.checkChart(null, f) as ChartState), order }, this.now());
 		let at = 0;
-		for (const role of Object.keys(SYSTEM_TYPES) as SystemRole[]) this.store.add<LedgerState>(LEDGER, { chart: chart.id, name: SYSTEM_LEDGER_NAMES[role], type: SYSTEM_TYPES[role], parent: null, order: ++at, system: role }, this.now());
+		const system = (role: SystemRole) => this.store.add<LedgerState>(LEDGER, { chart: chart.id, name: SYSTEM_LEDGER_NAMES[role], type: SYSTEM_TYPES[role], parent: null, order: ++at, system: role }, this.now());
+		// Investment gains & losses can be chosen, so it lists with the others, after them.
+		for (const role of Object.keys(SYSTEM_TYPES) as SystemRole[]) if (role !== "gains") system(role);
 		for (const c of categories) {
 			const parent = this.store.add<LedgerState>(LEDGER, { chart: chart.id, name: c.name, type: c.type, parent: null, order: ++at, system: null }, this.now());
 			for (const name of c.children ?? []) this.store.add<LedgerState>(LEDGER, { chart: chart.id, name, type: c.type, parent: parent.id, order: ++at, system: null }, this.now());
 		}
+		system("gains");
 		return chart;
 	}
 
@@ -520,7 +533,8 @@ export class Money {
 		const found = this.store.all<LedgerState>(LEDGER).find((l) => l.chart === chart && l.system === role);
 		if (found) return found;
 		const order = Math.max(0, ...this.store.all<LedgerState>(LEDGER).map((l) => l.order)) + 1;
-		return this.store.add<LedgerState>(LEDGER, { chart, name: SYSTEM_LEDGER_NAMES[role], type: SYSTEM_TYPES[role], parent: null, order, system: role }, this.now());
+		const taken = this.ledgers(chart).filter((l) => l.parent === null).map((l) => l.name);
+		return this.store.add<LedgerState>(LEDGER, { chart, name: freeName(SYSTEM_LEDGER_NAMES[role], taken), type: SYSTEM_TYPES[role], parent: null, order, system: role }, this.now());
 	}
 
 	/** Where a posting without a category is booked: uncategorized income for a credit, uncategorized expenses for a debit. */
@@ -533,9 +547,9 @@ export class Money {
 		return s === "uncategorized-income" || s === "uncategorized-expense";
 	}
 
-	/** Whether a ledger account is a category: income or expense, not a system one. */
+	/** Whether a ledger account is a category an entry can be booked to by choice: income or expense, not a system one but Investment gains & losses. */
 	isCategory(l: Ledger | undefined): boolean {
-		return !!l && isCategoryType(l.type) && l.system === null;
+		return !!l && isCategoryType(l.type) && (l.system === null || l.system === "gains");
 	}
 
 	/** The categories (income and expense ledger accounts) in Settings' order, without the system ones. */
@@ -650,7 +664,7 @@ export class Money {
 	deleteLedger(id: number, moveTo: number | null = null): { ledger: Ledger; entries: Entry[]; counterparties: Counterparty[]; ungrouped: Ledger[] } | undefined {
 		const ledger = this.ledger(id);
 		if (!ledger) return undefined;
-		if (!this.isCategory(ledger)) throw new Invalid(`${ledger.name} can't be deleted.`);
+		if (!this.isCategory(ledger) || ledger.system !== null) throw new Invalid(`${ledger.name} can't be deleted.`);
 		const target = moveTo === null ? undefined : this.ledger(moveTo);
 		if (moveTo !== null && (moveTo === id || !target || !this.isCategory(target) || target.chart !== ledger.chart)) throw new Invalid(`Choose another ${N.ledger} of the same ${N.chart}: this one is going.`);
 		if (target && target.parent === id) throw new Invalid(`${target.name} is under this one: choose a ${N.ledger} outside it, or none.`);
@@ -1127,6 +1141,49 @@ export class Money {
 		return this.store.transaction(() => {
 			const e = this.addEntry({ date: f.date, counterparty: f.counterparty, notes: f.notes, postings: [{ ledger: a.ledger, amount: f.amount, cleared: f.cleared }, { ledger: counter, amount: -f.amount }] });
 			if (f.attribution) this.replaceAttribution(e.id, 2, [{ ...f.attribution, amount: -f.amount }]);
+			return e;
+		});
+	}
+
+	/** A financial account's balance at the end of a day. */
+	balanceOn(account: Account, date: string): number {
+		let balance = 0;
+		for (const e of this.store.all<EntryState>(ENTRY)) if (e.date <= date) for (const p of e.postings) if (p.ledger === account.ledger) balance += p.amount;
+		return balance;
+	}
+
+	/** Whether an entry is a financial account's gain or loss in value: that account against Investment gains & losses, with no counterparty. */
+	isValueUpdate(e: EntryState): boolean {
+		return e.counterparty === null && e.postings.length === 2 && e.postings.some((p) => this.ledger(p.ledger)?.system === "gains");
+	}
+
+	/** What Update value would book for an account worth `value` at the end of `date`: the difference from its balance then. Refuses what it can't book. */
+	valueChange(id: number, value: number, date: string): { account: Account; before: number; change: number } {
+		const account = this.account(id);
+		if (!account) throw new Invalid(`That ${N.account} is no longer here.`);
+		if (!hasValue(account.kind)) throw new Invalid(`${account.name} is ${kindLabel(account.kind).toLowerCase()}: only the value of ${listWords(ACCOUNT_KINDS.filter((k) => hasValue(k.value)).map((k) => kindLabel(k.value).toLowerCase()), "or")} ${N.accounts} changes by itself.`);
+		checkMinor(value, "A value");
+		const day = checkDate(date, "Date");
+		// A later gain or loss was worked out from the balance as it was: a change before it would move the value it set.
+		const later = this.entriesOf(id).find((e) => e.date > day && this.isValueUpdate(e));
+		if (later) throw new Invalid(`Its value was updated on ${this.day(later.date)}: choose that day or a later one, or delete that ${N.entry} first.`);
+		const before = this.balanceOn(account, day);
+		return { account, before, change: value - before };
+	}
+
+	/**
+	 * Says what an investment account is worth at the end of a day: books the difference from its
+	 * balance then against the chart's Investment gains & losses, cleared (its statement says so)
+	 * and about nothing in particular.
+	 */
+	updateValue(f: { account: number; value: number; date?: string; notes?: string }): Entry {
+		const date = f.date || this.today();
+		const { account, before, change } = this.valueChange(f.account, f.value, date);
+		if (!change) throw new Invalid(`${account.name} is at ${this.moneyIn(account.chart, before)} on ${this.day(date)} already: there's nothing to record.`);
+		return this.store.transaction(() => {
+			const gains = this.systemLedger(account.chart, "gains");
+			const e = this.addEntry({ date, notes: f.notes, postings: [{ ledger: account.ledger, amount: change, cleared: true }, { ledger: gains.id, amount: -change }] });
+			this.replaceAttribution(e.id, 2, [{ ...unclassified(-change), unclassified: false }]);
 			return e;
 		});
 	}
@@ -1886,7 +1943,7 @@ export class Money {
 	 * for an entry that settles something already.
 	 */
 	suggestSettlement(e: Entry, open = this.obligations().filter((o) => !o.void && this.outstanding(o) > 0)): { obligation: Obligation; posting: Posting } | undefined {
-		if (e.opening !== null || this.settlementsOfEntry(e.id).length) return undefined;
+		if (e.opening !== null || this.isValueUpdate(e) || this.settlementsOfEntry(e.id).length) return undefined;
 		const byLedger = this.accountsByLedger();
 		const cash = this.cashPostings(e, byLedger);
 		if (!cash.length || !open.length) return undefined;
