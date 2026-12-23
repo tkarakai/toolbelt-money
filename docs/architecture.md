@@ -26,6 +26,8 @@ in one currency.
 | `src/schedules.ts` | World's commitment schedules and deposits read into occurrences for each chart: roles on a day, shares, segments, keys, the day a payment is late. |
 | `src/loans.ts` | A loan payment's parts (escrow, a month's interest, principal) in exact minor units, and what a schedule repays as World says it. |
 | `src/store.ts` | The SQLite database: records and their revisions (World's store), and World's names last seen. |
+| `src/upgrade.ts` | Upgrades money.sqlite from an older data schema, one step per schema. |
+| `src/migrate.ts` | The manifest's migration entry (`migrate.js`): runs `upgrade.ts` on ToolBelt's staged data. |
 | `src/sample.ts` | The fictional data a sandboxed profile starts with. |
 
 ## Glossary
@@ -83,7 +85,7 @@ savepoints and roll back with the outer one.
 
 | Table | Columns |
 | --- | --- |
-| `meta` | `key`, `value`: `schema`, the data schema (1), checked on open; `seeded`, set once the person's chart is made; `personal-chart`, that chart's id; `self-linked`, set once the person's chart took World's Me |
+| `meta` | `key`, `value`: `schema`, the data schema (2), checked on open; `seeded`, set once the person's chart is made; `personal-chart`, that chart's id; `self-linked`, set once the person's chart took World's Me |
 | `record` | `id` (one AUTOINCREMENT sequence across types: a deleted id is never reused), `type` (`chart`, `ledger`, `account`, `counterparty`, `entry`, `attribution`, `document`, `obligation`, `settlement`, `adjustment`, `expected`), `created` (epoch ms) |
 | `revision` | `record`, `rev` (1, 2, …), `state` (JSON, keys sorted), `valid_from`, `recorded_at` |
 | `seen` | `id` (World's), `name`, `type`, `at`: the names World last gave what Money links to. Not facts: changed in place |
@@ -94,9 +96,11 @@ it and `valid_from` the local day it became true (an entry's day, an account's o
 null. Deleting a record deletes it and its revisions for good. ToolBelt's per-record History
 (90 days, revertible) sits beside this.
 
-Money is unreleased: data schema 1 is this model, and a data schema change after the first release
-needs a new `data.schema`, an upgrade step and a manifest migration entry (`migrate.js`, as World
-builds it from `src/migrate.ts`).
+The store refuses a data schema other than the one the code reads. ToolBelt runs the manifest's
+migration entry (`migrate.js`, built from `src/migrate.ts`) on a staged copy of the data before a new
+version starts; `src/upgrade.ts` upgrades it in one transaction. A data schema change needs a new
+`data.schema`, a step there and a fixture written by the released version before it. Schema 1 (0.1.0
+to 0.4.0) → 2: every chart gets its Investment gains & losses.
 
 ### Currency and amounts
 
@@ -190,13 +194,14 @@ deleted.
 A **ledger account** is `{ chart, name, type, parent, order, system }`. `type` is one of
 `LEDGER_TYPES` (income, expense, asset, liability, equity, each with its normal balance). A
 parent is in the same chart, of the same type, one level deep. Names are unique among siblings.
-Every chart has four **system** ledger accounts (`system`): Opening balances and Between charts
-(Equity), Uncategorized income and Uncategorized expenses. They can be renamed, never deleted, and
+Every chart has five **system** ledger accounts (`system`): Opening balances and Between charts
+(Equity), Uncategorized income, Uncategorized expenses and Investment gains & losses (`gains`,
+Income; a loss is negative). They can be renamed, never deleted, and
 are made again if missing. A posting without a category goes to uncategorized income (a credit)
 or expenses (a debit).
 
-A chart's **income and expense ledger accounts** that aren't system ones are what code calls
-categories (`isCategory`). The person's chart starts with `DEFAULT_CATEGORIES` (25), a new chart
+A chart's **income and expense ledger accounts** that aren't system ones, and Investment gains &
+losses, are what code calls categories (`isCategory`): what an entry can be booked to by choice. The person's chart starts with `DEFAULT_CATEGORIES` (25), a new chart
 with `DEFAULT_BUSINESS_CATEGORIES` (Sales, Interest, Salaries, Rent, …). Screens call a parent a
 **Parent account**. Choices label them "Parent: Name", with " · Chart" after it when there is more
 than one chart (`ledgerLabels`); `categoryNamed` takes a label or a unique name, preferring a chart.
@@ -208,8 +213,27 @@ moves too, and those under it move to the top level.
 
 `{ ledger, kind, opened, arrangement, arrangementName, notes, archived }`: typed metadata on its
 **designated ledger account**, which holds its name and chart (one ledger account, at most one
-financial account). `kind` is one of `ACCOUNT_KINDS`: checking, savings, cash and other are assets;
-credit card and loan are liabilities; changing the kind retypes the ledger account. Names are
+financial account). `kind` is one of `ACCOUNT_KINDS`, in Accounts' order, each with its icon, its
+ledger account's type and its section of the Kind filter (Cash and banking, Investments, Other assets,
+Debt); changing the kind retypes the ledger account:
+
+| Kind | Label | Type | What it is to Money |
+| --- | --- | --- | --- |
+| `checking` | Checking | asset | A bank account money is spent from. |
+| `savings` | Savings | asset | A bank account money is kept in. |
+| `cash` | Cash | asset | Notes and coins. |
+| `wallet` | Digital wallet | asset | A balance held by a payment app (PayPal, Venmo, a prepaid card). |
+| `brokerage` | Brokerage | asset | A taxable investment account: stocks, funds, bonds. |
+| `retirement` | Retirement | asset | A tax-advantaged retirement account (401(k), IRA, pension). |
+| `hsa` | Health savings | asset | A tax-advantaged account for health costs (HSA, FSA). |
+| `education` | Education savings | asset | A tax-advantaged account for school (529). |
+| `crypto` | Crypto | asset | A crypto exchange account or wallet. |
+| `other` | Other asset | asset | Anything else of value kept as an account. |
+| `credit` | Credit card | liability | A card's balance owed. |
+| `line` | Line of credit | liability | Revolving borrowing (a HELOC, an overdraft line). |
+| `loan` | Loan | liability | A loan repaid in instalments; Settle and split pays it down. |
+| `mortgage` | Mortgage | liability | A loan on a home; Settle and split pays it down, with escrow. |
+| `other-debt` | Other debt | liability | Anything else owed (to family, a tax plan). | Names are
 unique across charts. `arrangement` optionally links the banking relationship in World.
 
 The **opening balance** is the opening entry (`entry.opening` is the account's id): the account's
@@ -248,7 +272,25 @@ first financial posting):
 Register edits keep entries balanced: a simple entry's category posting mirrors its amount (and
 moves between uncategorized income and expenses with its sign); a transfer's other side and
 counter-postings mirror it; in a split entry the difference goes to an uncategorized split. A
-split's amount is taken up by the posting it's seen from. `cleared` is per posting.
+split's amount is taken up by the posting it's seen from. `cleared` is per posting. No statement
+confirms a Cash or Digital wallet account (`clearsItself`), so a posting booked on one is cleared as it
+is saved unless its writer says otherwise, on either side of a transfer and in splits too; moved to
+another account it isn't cleared any more. Changing an account's kind leaves its entries as they are.
+
+**Update value** (`updateValue`) is for accounts whose worth changes without money moving
+(`hasValue`: Brokerage, Retirement, Crypto). The person gives what the account is worth at the end of
+a day; Money books the difference from its balance then (`balanceOn`) as an entry against Investment
+gains & losses, cleared, and classified as about nothing in particular. Such an entry
+(`isValueUpdate`) is titled Value update and never suggested as a settlement. A day before a later
+value update is refused: it would move the value that one set. An ordinary entry added later with an
+earlier day does move it, until the next update. Holdings, prices and realized gains aren't tracked.
+
+A **new entry's defaults** (`withDefaults` in `src/ui.ts`) fill what the person hasn't set in the New
+journal entry dialog, again at each change: In or out by the ledger account; the ledger account by the
+financial account's kind (`suggestedCategory`), else the counterparty's default; Cleared as above.
+Money out of Health savings starts on the chart's expense account named Health; money into Health
+savings or Retirement on its income account named Employer contributions, which a chart gets with its
+first account of those kinds (`ensureContributions`). Either can be renamed or deleted: the default is then the counterparty's.
 
 ### Attribution
 
@@ -343,7 +385,7 @@ match: Settle it offers it again.
 escrow in one amount. When a transaction's suggested settlement is for an obligation whose World
 schedule repays a loan (`repays`, read from World's last answer by `repaymentOn` in `src/loans.ts`),
 the arrangement has a borrowing interest rate on the due day, and a financial account of kind Loan
-in the obligation's chart is linked to that arrangement (not archived, opened by the entry's day),
+or Mortgage (`isLoanKind`) in the obligation's chart is linked to that arrangement (not archived, opened by the entry's day),
 the entry can be settled and divided in one change. Only for a payable, and an entry with one
 financial posting and one other (not a transfer, not already split) whose attribution the person
 hasn't divided. The parts, in minor units, always adding up to the payment (`splitPayment`):
@@ -552,7 +594,7 @@ Hosts without `services.changes` get no signals.
 
 ## The accounts service
 
-Money provides `accounts` (API 1.0.0, in `services.provides`; capability `services`, with
+Money provides `accounts` (API 1.1.0, in `services.provides`; capability `services`, with
 `services.changes` for its signals): for World's arrangements, the financial accounts linked to
 each (an account's `arrangement`, its Arrangement in World) and their balances, for World's
 arrangement drawers. It is its own service, so the person allows reading balances apart from
@@ -570,7 +612,7 @@ ones included:
 | --- | --- |
 | `id` | The financial account's id. |
 | `name` | Its name (its ledger account's). |
-| `kind` | `checking`, `savings`, `credit`, `cash`, `loan` or `other`; a consumer shows kinds it doesn't know as accounts. |
+| `kind` | One of the kinds under Financial accounts above (`checking`, `savings`, `cash`, `wallet`, `brokerage`, `retirement`, `hsa`, `education`, `crypto`, `other`, `credit`, `line`, `loan`, `mortgage`, `other-debt`; 1.1.0 added all but `checking`, `savings`, `cash`, `other`, `credit` and `loan`); a consumer shows kinds it doesn't know as accounts. |
 | `type` | Its ledger account's type: `asset` or `liability`. |
 | `chart` | Its chart of accounts' name. |
 | `currency`, `decimals` | Its chart's currency and that currency's minor unit's decimals: `balance` and `cleared` are in it. |
@@ -635,11 +677,12 @@ financial account first" without accounts, else what N and T do.
   **Documents** (Add document; Open, Show in Finder, Edit, Remove).
 
 **Financial accounts** (`screen:accounts`): the table `accounts`, Financial account (its kind
-under it), Cleared and Balance, grouped by chart (with its currency when charts differ), each
-chart's total in its header's Balance column; the summary counts them, with the total when one
+under it), Cleared and Balance, grouped by chart (with its currency when charts differ), then by its
+kind's section, each chart's and section's total in its header's Balance column; the summary counts them, with the total when one
 chart is in view. Filters: Chart of accounts,
-Kind and Archive (without it archived accounts are left out; with it only they show). Row actions:
-Archive (A) or Unarchive, revertible; Delete only without journal entries. The drawer: the
+Kind (in sections with `ui.filter-sections`) and Archive (without it archived accounts are left out; with it only they show). Row actions:
+Update value (V) on Brokerage, Retirement and Crypto accounts, whose dialog (Value, Date, Notes) says
+the gain or loss it will book; Archive (A) or Unarchive, revertible; Delete only without journal entries. The drawer: the
 `account` form (Name, Kind, Chart of accounts, Opening balance, Opened, Arrangement in World,
 Notes), Balance and Cleared, and its ten newest journal entries, each opening it on Journal
 entries; New journal entry opens the New journal entry dialog in it.
@@ -756,6 +799,8 @@ interest"). A draft or row Money would refuse is unavailable with Money's reason
 
 `test/store.test.ts`: revisions and both times, unchanged changes, records by type, deletion and
 ids, stable JSON, the schema check, nested transactions rolling back together, and `seen`.
+`test/upgrade.test.ts`: data the released 0.4.0 wrote (`test/fixtures`), upgraded; `scripts/verify-package.ts`
+runs the packaged `migrate.js` on it as ToolBelt does.
 `test/model.test.ts`: amounts and dates written by the person's region with each currency's symbol
 and decimals, currencies by code, each chart's currency (the person's by default, fixed once used,
 messages in it, money refused between currencies), charts and their system ledger accounts, income and expense ledger accounts (defaults, parents, moves,

@@ -7,9 +7,10 @@
 import { HUES, typed, type Context, type Dialog, type Node, type Row, type TypedValue, type View } from "@toolbelt/sdk";
 import { existsSync } from "node:fs";
 import { accountFacts, ACCOUNTS, ARCHIVED, chartFacts, CHARTS_SIDEBAR, COUNTERPARTIES, DATE_RANGES, expectedFacts, ledgerFacts, OBLIGATIONS, obligationFacts, TRANSACTIONS, transactionFacts, ui, UNCLASSIFIED, UPCOMING } from "./declared";
-import { ACCOUNT_KIND_LABELS, DIRECTION_LABELS, L, LEDGER_TYPE_LABELS, N, STATUS_LABELS } from "./labels";
+import { ACCOUNT_KIND_LABELS, ACCOUNT_KIND_SECTIONS, DIRECTION_LABELS, L, LEDGER_TYPE_LABELS, N, STATUS_LABELS } from "./labels";
 import { repaymentOn } from "./loans";
 import {
+	ACCOUNT_KINDS,
 	accountKind,
 	addDays,
 	currency,
@@ -43,6 +44,7 @@ import {
 	type ScheduleTerms,
 	type SplitPlan,
 } from "./model";
+import { Invalid } from "./store";
 import type { World } from "./world";
 
 // ── drafts ──────────────────────────────────────────────────────────────
@@ -54,7 +56,7 @@ export type Flow = "out" | "in";
  * (unsigned minor units, its sign from `flow`), a category id ("" none), World ids. `flowSet`: the
  * person chose the flow, so a category no longer picks it.
  */
-export type TransactionDraft = { dialog: "transaction-new"; account: string; counterparty: string; amount: number | null; flow: Flow; flowSet: boolean; date: string; category: string; subject: string; context: string; cleared: boolean; notes: string; error?: string };
+export type TransactionDraft = { dialog: "transaction-new"; account: string; counterparty: string; amount: number | null; flow: Flow; flowSet: boolean; date: string; category: string; categorySet: boolean; subject: string; context: string; cleared: boolean; clearedSet: boolean; notes: string; error?: string };
 export type TransferDraft = { dialog: "transfer-new"; from: string; to: string; amount: number | null; date: string; notes: string; error?: string };
 /** A split's draft on the entry seen from posting `from`: Add split, or Edit split (`key`). `amount` is as booked to the split: positive is money out of the account for it. */
 export type SplitDraft = { dialog: "split-new" | "split-edit"; entry: number; from: number; key?: number; ledger: string; amount: number | null; memo: string; subject: string; context: string; portions: boolean; error?: string };
@@ -65,6 +67,7 @@ export type SettleObligationDraft = { dialog: "settle-obligation"; obligation: n
 /** Add receipt or Add document (on an entry or an obligation), or Edit (with the document's id). */
 export type DocumentDraft = { dialog: "document-new" | "document-edit"; entry?: number; obligation?: number; document?: number; path: string; title: string; notes: string; error?: string };
 export type AccountDraft = { dialog: "account-new"; name: string; kind: AccountKind; chart: string; opening: number | null; opened: string; arrangement: string; notes: string; error?: string };
+export type ValueDraft = { dialog: "account-value"; account: number; amount: number | null; date: string; notes: string; error?: string };
 export type CounterpartyDraft = { dialog: "counterparty-new"; name: string; ledger: string; subject: string; notes: string; error?: string };
 export type ObligationDraft = { dialog: "obligation-new"; direction: "receivable" | "payable"; chart: string; counterparty: string; reference: string; amount: number | null; due: string; context: string; notes: string; error?: string };
 export type AdjustmentDraft = { dialog: "adjustment-new"; obligation: number; amount: number | null; date: string; reason: string; error?: string };
@@ -80,6 +83,7 @@ export type Draft =
 	| SettleObligationDraft
 	| DocumentDraft
 	| AccountDraft
+	| ValueDraft
 	| CounterpartyDraft
 	| ObligationDraft
 	| AdjustmentDraft
@@ -87,7 +91,21 @@ export type Draft =
 	| LedgerDraft
 	| LedgerMoveDraft;
 
-export const transactionDraft = (today: string, account = ""): TransactionDraft => ({ dialog: "transaction-new", account, counterparty: "", amount: null, flow: "out", flowSet: false, date: today, category: "", subject: "", context: "", cleared: false, notes: "" });
+export const transactionDraft = (today: string, account = ""): TransactionDraft => ({ dialog: "transaction-new", account, counterparty: "", amount: null, flow: "out", flowSet: false, date: today, category: "", categorySet: false, subject: "", context: "", cleared: false, clearedSet: false, notes: "" });
+/**
+ * A New journal entry draft with what the person hasn't set filled in: In or out by the ledger
+ * account; the ledger account by the financial account's kind (Health savings: Health), else the
+ * counterparty's default; Cleared on for an account that clears itself.
+ */
+export function withDefaults(m: Money, d: TransactionDraft): TransactionDraft {
+	const account = m.account(Number(d.account));
+	const theirs = d.counterparty ? m.counterpartyNamed(d.counterparty)?.ledger : undefined;
+	const usual = theirs != null && (!account || m.ledger(theirs)?.chart === account.chart) ? m.ledger(theirs) : undefined;
+	const chosen = d.categorySet ? (d.category ? m.ledger(Number(d.category)) : undefined) : usual;
+	const flow = d.flowSet ? d.flow : chosen?.type === "income" ? "in" : "out";
+	const category = d.categorySet ? chosen : ((account && m.suggestedCategory(account.id, flow)) ?? usual);
+	return { ...d, flow, category: category ? String(category.id) : "", cleared: d.clearedSet ? d.cleared : !!account && m.clearsItself(account.ledger) };
+}
 export const transferDraft = (today: string, from = "", to = ""): TransferDraft => ({ dialog: "transfer-new", from, to, amount: null, date: today, notes: "" });
 export const accountDraft = (today: string, chart: string): AccountDraft => ({ dialog: "account-new", name: "", kind: "checking", chart, opening: null, opened: today, arrangement: "", notes: "" });
 export const counterpartyDraft = (): CounterpartyDraft => ({ dialog: "counterparty-new", name: "", ledger: "", subject: "", notes: "" });
@@ -255,6 +273,7 @@ export function transactionTitle(n: Names, s: Seen): string {
 		const name = other?.account.name ?? "—";
 		return s.posting.amount < 0 ? L.transferTo(name) : L.transferFrom(name);
 	}
+	if (n.m.isValueUpdate(s.entry)) return L.valueUpdate;
 	return s.entry.counterparty !== null ? (n.counterparties.get(s.entry.counterparty)?.name ?? L.noCounterparty) : L.noCounterparty;
 }
 
@@ -850,7 +869,7 @@ function recentCard(n: Names, list: Seen[], ctx: Context, title: string, empty: 
 	};
 }
 
-function accountRow(n: Names, a: Account, ctx: Context, balances: ReturnType<Money["balances"]>, total?: TypedValue): Row {
+function accountRow(n: Names, a: Account, ctx: Context, balances: ReturnType<Money["balances"]>, total?: TypedValue, sectionTotal?: TypedValue): Row {
 	const { m } = n;
 	const code = n.cur(a.chart);
 	const b = balances.get(a.id) ?? { balance: 0, cleared: 0, count: 0 };
@@ -859,7 +878,10 @@ function accountRow(n: Names, a: Account, ctx: Context, balances: ReturnType<Mon
 	const chart = n.charts.get(a.chart);
 	return ui.row("accounts", {
 		id: String(a.id),
-		group: [{ id: String(a.chart), label: chart ? (n.codes.length > 1 ? `${chart.name} · ${code}` : chart.name) : "—", icon: "book-open", ...(total && { summary: { label: L.total, value: total, column: "balance" } }) }],
+		group: [
+			{ id: String(a.chart), label: chart ? (n.codes.length > 1 ? `${chart.name} · ${code}` : chart.name) : "—", icon: "book-open", ...(total && { summary: { label: L.total, value: total, column: "balance" } }) },
+			{ id: `${a.chart}:${kind.section}`, label: ACCOUNT_KIND_SECTIONS[kind.section], ...(sectionTotal && { summary: { label: L.total, value: sectionTotal, column: "balance" } }) },
+		],
 		facts,
 		cells: {
 			name: { text: a.name, icon: kind.icon, sub: kindLabel(a.kind), ...(a.archived && { tone: "muted" as const }) },
@@ -906,6 +928,38 @@ function accountDialog(d: AccountDraft, n: Names) {
 	});
 }
 
+/** The Kind filter's counts; with `ui.filter-sections`, every kind in its section, those with none dimmed. */
+function kindOptions(pool: Account[], ctx: Context) {
+	const count = (k: string) => pool.filter((a) => a.kind === k).length;
+	if (!ctx.capabilities.has("ui.filter-sections")) return Object.fromEntries(ACCOUNT_KINDS.filter((k) => count(k.value)).map((k) => [k.value, { count: count(k.value) }]));
+	return Object.fromEntries(ACCOUNT_KINDS.map((k) => [k.value, { count: count(k.value), section: ACCOUNT_KIND_SECTIONS[k.section] }]));
+}
+
+/** What Update value's Save would book, or why it can't, in words. */
+function valueWords(d: ValueDraft, n: Names): string {
+	const a = n.accounts.get(d.account);
+	if (!a) return "";
+	try {
+		if (d.amount === null) return `${a.name} is at ${n.m.moneyIn(a.chart, n.m.valueChange(a.id, 0, d.date).before)} on ${n.m.day(d.date)}. Give what it is worth: the difference is a gain or a loss.`;
+		const { before, change } = n.m.valueChange(a.id, d.amount, d.date);
+		if (!change) return `${a.name} is at ${n.m.moneyIn(a.chart, before)} already: there's nothing to record.`;
+		return `From ${n.m.moneyIn(a.chart, before)}: a ${change > 0 ? "gain" : "loss"} of ${n.m.moneyIn(a.chart, Math.abs(change))}, booked to ${n.m.systemLedger(a.chart, "gains").name}.`;
+	} catch (e) {
+		if (e instanceof Invalid) return e.message;
+		throw e;
+	}
+}
+
+function valueDialog(d: ValueDraft, n: Names) {
+	const code = n.cur(n.accounts.get(d.account)?.chart ?? 0);
+	const words = valueWords(d, n);
+	return ui.dialog("account-value", {
+		submit: { label: L.save },
+		description: words,
+		children: [...(d.error === words ? [] : errorText(d.error)), ui.form("value-draft", { values: { amount: moneyValue(d.amount, code), date: d.date, notes: d.notes }, fields: { amount: { currency: code, autofocus: true }, notes: { markdown: true } } })],
+	});
+}
+
 export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | undefined): Node {
 	const { m } = n;
 	const all = [...n.accounts.values()];
@@ -920,6 +974,10 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 	const filtered = !!view.search.trim() || kinds.length > 0 || charts.length > 0;
 	const shownCharts = [...n.charts.values()].filter((ch) => shown.some((a) => a.chart === ch.id));
 	const chartTotal = new Map(shownCharts.map((ch) => [ch.id, amount(totals.get(ch.id)?.balance ?? 0, n.cur(ch.id))]));
+	// Each section's total in its chart: like the chart's, of all its accounts that aren't archived, whatever the filters show.
+	const sectionKey = (a: Account) => `${a.chart}:${accountKind(a.kind).section}`;
+	const sectionTotals = new Map<string, number>();
+	if (!archived) for (const a of pool) sectionTotals.set(sectionKey(a), (sectionTotals.get(sectionKey(a)) ?? 0) + (balances.get(a.id)?.balance ?? 0));
 	const summary = archived
 		? plural(shown.length, `archived ${N.account}`, `archived ${N.accounts}`)
 		: shownCharts.length === 1
@@ -929,7 +987,7 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 		type: "page",
 		search: { placeholder: `Search ${N.accounts}` },
 		actions: ui.toolbar(ACCOUNTS),
-		filters: [ui.filter(ACCOUNTS, "chart", { options: countBy((a) => String(a.chart)) }), ui.filter(ACCOUNTS, "kind", { options: countBy((a) => a.kind) }), ui.filter(ACCOUNTS, "archived")],
+		filters: [ui.filter(ACCOUNTS, "chart", { options: countBy((a) => String(a.chart)) }), ui.filter(ACCOUNTS, "kind", { options: kindOptions(pool, ctx) }), ui.filter(ACCOUNTS, "archived")],
 		summary,
 		children: [
 			{
@@ -941,7 +999,7 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 					{ key: "balance", title: L.balance, align: "right", width: 136, priority: 1 },
 				],
 				actions: ui.rowActions("accounts"),
-				rows: shown.map((a) => accountRow(n, a, ctx, balances, archived ? undefined : chartTotal.get(a.chart))),
+				rows: shown.map((a) => accountRow(n, a, ctx, balances, archived ? undefined : chartTotal.get(a.chart), archived ? undefined : amount(sectionTotals.get(sectionKey(a)) ?? 0, n.cur(a.chart)))),
 				empty: filtered
 					? { title: "Nothing matches", description: "Try other words, or clear the filters.", icon: "search" }
 					: archived
@@ -950,6 +1008,7 @@ export function accountsPage(n: Names, view: View, ctx: Context, draft: Draft | 
 			},
 		],
 		...(draft?.dialog === "account-new" && { dialog: accountDialog(draft, n) }),
+		...(draft?.dialog === "account-value" && { dialog: valueDialog(draft, n) }),
 		...(draft?.dialog === "transaction-new" && { dialog: transactionDialog(draft, n) }),
 	};
 }

@@ -39,6 +39,7 @@ import {
 	transactionsPage,
 	transactionTitle,
 	transferDraft,
+	withDefaults,
 	type Draft,
 	type Names,
 	type Skipped,
@@ -251,7 +252,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		if (!due.length) return false;
 		const [latest, before, ...earlier] = due;
 		mm.store.transaction(() => {
-			mm.addAccount({ name: SAMPLE_MORTGAGE.account, kind: "loan", chart: paying.chart, opening: -Math.round(SAMPLE_MORTGAGE.owed * 100), opened: paying.opened, arrangement: d.id, arrangementName: d.name, notes: SAMPLE_MORTGAGE.notes });
+			mm.addAccount({ name: SAMPLE_MORTGAGE.account, kind: "mortgage", chart: paying.chart, opening: -Math.round(SAMPLE_MORTGAGE.owed * 100), opened: paying.opened, arrangement: d.id, arrangementName: d.name, notes: SAMPLE_MORTGAGE.notes });
 			const category = mm.categoryNamed(SAMPLE_MORTGAGE.category, paying.chart)?.id ?? null;
 			for (const o of earlier) mm.deleteObligation(o.id);
 			for (const o of [before, latest]) {
@@ -391,6 +392,8 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				const e = m().entry(d.entry);
 				return ledgerCode(e ? m().cashPostings(e)[0]?.posting.ledger : undefined);
 			}
+			case "account-value":
+				return accountCode(String(d.account));
 			case "settle-obligation":
 			case "adjustment-new":
 				return m().chartCurrency(m().obligation(d.obligation)?.chart ?? -1).code;
@@ -609,36 +612,31 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					const what = d.dialog === "transaction-new" || d.dialog === "transfer-new" ? `No open ${N.account} is in ${picked}` : `No ${N.chart} keeps its books in ${picked}`;
 					if (d.dialog === "transaction-new" || d.dialog === "transfer-new" || d.dialog === "obligation-new" || d.dialog === "account-new") throw new InvalidInput(`${what}: ${label.toLowerCase()} stays in ${code}.`);
 				} else {
-					set(moved);
+					set(d.dialog === "transaction-new" ? withDefaults(m(), { ...d, ...moved }) : moved);
 					ctx.invalidate();
 					return;
 				}
 			}
 			const minor = moneyFrom(value, code, label, picked);
-			if (d.dialog === "transaction-new") set({ amount: minor === null ? null : Math.abs(minor), ...(minor !== null && minor < 0 && { flow: "out", flowSet: true }), ...(minor !== null && minor > 0 && plusWritten(value) && { flow: "in", flowSet: true }) });
+			if (d.dialog === "transaction-new") set(withDefaults(m(), { ...d, amount: minor === null ? null : Math.abs(minor), ...(minor !== null && minor < 0 && { flow: "out", flowSet: true }), ...(minor !== null && minor > 0 && plusWritten(value) && { flow: "in", flowSet: true }) }));
 			else if (d.dialog === "transfer-new" || d.dialog === "portion-edit" || d.dialog === "portion-split" || d.dialog === "settle-entry" || d.dialog === "settle-obligation" || d.dialog === "obligation-new") set({ amount: minor === null ? null : Math.abs(minor) });
 			else set({ [field]: minor });
 			ctx.invalidate();
 			return;
 		}
 		if (d.dialog === "transaction-new") {
-			if (field === "counterparty") {
-				const c = m().counterpartyNamed(text(value));
-				const chart = m().account(Number(d.account))?.chart;
-				const fill = !d.category && c?.ledger != null && (chart === undefined || m().ledger(c.ledger)?.chart === chart);
-				const income = fill && m().ledger(c!.ledger!)?.type === "income";
-				set({ counterparty: text(value).replace(/\s+/g, " ").trim(), ...(fill && { category: String(c!.ledger), ...(!d.flowSet && { flow: income ? "in" : "out" }) }) });
-			} else if (field === "category") {
+			const fill = (patch: Partial<typeof d>) => set(withDefaults(m(), { ...d, ...patch }));
+			if (field === "counterparty") fill({ counterparty: text(value).replace(/\s+/g, " ").trim() });
+			else if (field === "category") {
 				const id = categoryFrom(value, m().account(Number(d.account))?.chart);
-				set({ category: id === null ? "" : String(id), ...(!d.flowSet && { flow: id !== null && m().ledger(id)?.type === "income" ? "in" : "out" }) });
+				fill({ category: id === null ? "" : String(id), categorySet: true });
 			} else if (field === "flow") {
 				if (value !== "out" && value !== "in") throw new InvalidInput("Choose money out or money in.");
-				set({ flow: value, flowSet: true });
+				fill({ flow: value, flowSet: true });
 			} else if (field === "account") {
 				const account = String(openAccountFrom(value));
-				set({ account, amount: keptAmount(d.amount, accountCode(d.account), accountCode(account)) });
-			}
-			else if (field === "cleared") set({ cleared: value === true });
+				fill({ account, amount: keptAmount(d.amount, accountCode(d.account), accountCode(account)) });
+			} else if (field === "cleared") set({ cleared: value === true, clearedSet: true });
 			else if (field === "subject" || field === "context") set(worldDraft(d, field, value));
 			else if (plain.includes(field)) set({ [field]: text(value) });
 			else return false;
@@ -671,7 +669,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 		} else if (d.dialog === "settle-obligation") {
 			if (field === "posting") set({ posting: text(value) });
 			else return false;
-		} else if (d.dialog === "document-new" || d.dialog === "document-edit" || d.dialog === "adjustment-new") {
+		} else if (d.dialog === "document-new" || d.dialog === "document-edit" || d.dialog === "adjustment-new" || d.dialog === "account-value") {
 			if (plain.includes(field)) set({ [field]: text(value) });
 			else return false;
 		} else if (d.dialog === "account-new") {
@@ -764,7 +762,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				const p = t.counterparty ? counterparties.get(t.counterparty) : undefined;
 				const chartName = [...charts].find(([, id]) => id === a.chart)![0];
 				const category = t.category ? ledger(t.category, chartName) : (p?.ledger ?? null);
-				const e = mm.addTransaction({ account: a.id, counterparty: p?.id ?? null, category, amount: minor(t.amount), date: day(t.daysAgo), cleared: t.cleared ?? false, notes: t.notes ?? "" });
+				const e = mm.addTransaction({ account: a.id, counterparty: p?.id ?? null, category, amount: minor(t.amount), date: day(t.daysAgo), cleared: t.cleared, notes: t.notes ?? "" });
 				if (t.id) made.set(t.id, e.id);
 			}
 			for (const s of SAMPLE_SPLITS) {
@@ -777,7 +775,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 				const to = accounts.get(t.to)!;
 				const fromChart = [...charts].find(([, id]) => id === from.chart)![0];
 				const toChart = [...charts].find(([, id]) => id === to.chart)![0];
-				mm.addTransfer({ from: from.id, to: to.id, amount: minor(t.amount), date: day(t.daysAgo), cleared: t.cleared ?? false, notes: t.notes ?? "", ...(t.fromBooked && { fromBooked: ledger(t.fromBooked, fromChart) }), ...(t.toBooked && { toBooked: ledger(t.toBooked, toChart) }) });
+				mm.addTransfer({ from: from.id, to: to.id, amount: minor(t.amount), date: day(t.daysAgo), cleared: t.cleared, notes: t.notes ?? "", ...(t.fromBooked && { fromBooked: ledger(t.fromBooked, fromChart) }), ...(t.toBooked && { toBooked: ledger(t.toBooked, toChart) }) });
 			}
 			for (const a of SAMPLE_ATTRIBUTIONS) {
 				const e = made.get(a.transaction)!;
@@ -870,7 +868,7 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					return cats.map((l) => ({ id: String(l.id), label: labels.get(l.id)! }));
 				},
 				groups: () => {
-					const cats = mm.categories().filter((l) => l.parent === null);
+					const cats = mm.categories().filter((l) => l.parent === null && l.system === null);
 					const labels = mm.ledgerLabels(cats);
 					return cats.map((l) => ({ id: String(l.id), label: labels.get(l.id)! }));
 				},
@@ -972,9 +970,21 @@ export function moneyPlugin(options: Options = {}): PluginDefinition {
 					return;
 				// ── transactions ──
 				case "new-transaction":
-					return open1(transactionDraft(m().today(), startingAccount(view?.filters?.account)));
+					return open1(withDefaults(m(), transactionDraft(m().today(), startingAccount(view?.filters?.account))));
 				case "account-transaction":
-					return open1(transactionDraft(m().today(), String(accountOf(payload?.rowId).id)));
+					return open1(withDefaults(m(), transactionDraft(m().today(), String(accountOf(payload?.rowId).id))));
+				case "update-value":
+					return open1({ dialog: "account-value", account: accountOf(payload?.rowId).id, amount: null, date: m().today(), notes: "" });
+				case "save-value":
+					if (drafts.get(k)?.dialog !== "account-value") return false;
+					return save(k, instance, null, ctx, (d) => {
+						if (d.dialog !== "account-value") throw new Error("unreachable");
+						// Zero is a value too: a coin worth nothing now.
+						if (d.amount === null) throw new InvalidInput("Give what it is worth.");
+						const e = m().updateValue({ account: d.account, value: d.amount, date: d.date, notes: d.notes });
+						const a = m().account(d.account)!;
+						return { id: e.id, title: `${L.valueUpdate} ${a.name} ${m().moneyIn(a.chart, e.postings[0].amount, true)}` };
+					});
 				case "new-transfer": {
 					const openAccounts = m().accounts().filter((a) => !a.archived);
 					const from = startingAccount(view?.filters?.account);

@@ -25,7 +25,7 @@ if a draft/public release exists but exact files cannot be recovered, stop and u
 See the [shared release reference](https://github.com/tkarakai/toolbelt/blob/main/docs/releases.md)
 for permissions, authorization, artifact retention and failure recovery.
 
-The adapter bundles the plugin as one portable archive. Money has no migration entry yet: its data is at schema 1. A schema change adds a `migrate.js` entry built from `src/migrate.ts`, as World does.
+The adapter bundles the plugin as one portable archive. Its migration entry, `migrate.js`, is built from `src/migrate.ts`; the package check runs it on data the released 0.4.0 wrote.
 Plugin behavior tests remain here; shared archive/schema/lifecycle validation is supplied by the
 SDK development entry point and does not enter the plugin runtime bundle. Keep required host/Bun
 ranges and capabilities accurate. Update the exact public SDK URL and lockfile together when

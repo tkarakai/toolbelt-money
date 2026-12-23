@@ -83,11 +83,22 @@ export const LEDGER_TYPE_LABELS = {
 export const ACCOUNT_KIND_LABELS = {
 	checking: { label: "Checking", plural: "Checking" },
 	savings: { label: "Savings", plural: "Savings" },
-	credit: { label: "Credit card", plural: "Credit cards" },
 	cash: { label: "Cash", plural: "Cash" },
+	wallet: { label: "Digital wallet", plural: "Digital wallets" },
+	brokerage: { label: "Brokerage", plural: "Brokerage" },
+	retirement: { label: "Retirement", plural: "Retirement" },
+	hsa: { label: "Health savings", plural: "Health savings" },
+	education: { label: "Education savings", plural: "Education savings" },
+	crypto: { label: "Crypto", plural: "Crypto" },
+	other: { label: "Other asset", plural: "Other assets" },
+	credit: { label: "Credit card", plural: "Credit cards" },
+	line: { label: "Line of credit", plural: "Lines of credit" },
 	loan: { label: "Loan", plural: "Loans" },
-	other: { label: "Other", plural: "Other" },
+	mortgage: { label: "Mortgage", plural: "Mortgages" },
+	"other-debt": { label: "Other debt", plural: "Other debts" },
 } as const;
+/** The sections of the Kind filter, in Financial accounts' order (`ACCOUNT_KINDS` in model.ts). */
+export const ACCOUNT_KIND_SECTIONS = { banking: "Cash and banking", investing: "Investments", otherAsset: "Other assets", debt: "Debt" } as const;
 
 /** What a monetary obligation is from the reporting entity's side, and its derived status. */
 export const DIRECTION_LABELS = { receivable: "Receivable", payable: "Payable" } as const;
@@ -101,6 +112,7 @@ export const SYSTEM_LEDGER_NAMES = {
 	between: "Between charts",
 	"uncategorized-income": "Uncategorized income",
 	"uncategorized-expense": "Uncategorized expenses",
+	gains: "Investment gains & losses",
 } as const;
 
 /** The labels of fields, columns and actions. */
@@ -186,6 +198,11 @@ export const L = {
 	archiveFilter: "Archive",
 	archivedOption: "Archived",
 	accountTransaction: `New ${N.entry}`,
+	updateValue: "Update value",
+	/** An entry Update value made, as the register titles it. */
+	valueUpdate: "Value update",
+	newValue: "Value",
+	valueChange: "Change",
 	total: "Total",
 	// Counterparties
 	newCounterparty: `New ${N.counterparty}`,
@@ -236,7 +253,7 @@ export const L = {
 	settleSuggested: "Settle it",
 	settleSplit: "Settle and split",
 	/** Settle and split asked for a payment it can't divide by itself. */
-	noSplit: "It can't be split by itself: it needs a loan's payment (World's schedule says which loan), its interest rate in World, and a financial account of kind Loan linked to that arrangement. Settle it, and add its postings in its drawer.",
+	noSplit: "It can't be split by itself: it needs a loan's payment (World's schedule says which loan), its interest rate in World, and a financial account of kind Loan or Mortgage linked to that arrangement. Settle it, and add its postings in its drawer.",
 	/** The Settles card, before what Settle and split would book: "interest $1,203.11 to Fees & interest: Maple Street mortgage interest, …". */
 	splitLead: "Settle and split also divides it:",
 	/** A loan payment's parts, as the Settles card and an approval name them, and as their postings' memos. */

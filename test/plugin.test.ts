@@ -163,7 +163,7 @@ test("a new Money shows empty screens, says to add an account first, and has the
 	expect(chartTitles()).toEqual(["Personal"]);
 	expect(sidebar().selected).toBe(chartItem("Personal").id);
 	expect(titles(S, "ledgers").slice(0, 5)).toEqual(["Uncategorized income", "Salary", "Interest", "Gifts received", "Other income"]);
-	expect(tree(S).summary).toBe("1 chart of accounts in USD · 29 ledger accounts");
+	expect(tree(S).summary).toBe("1 chart of accounts in USD · 30 ledger accounts");
 });
 
 test("transactions list newest first, grouped by month, with signed amounts and their drawer", async () => {
@@ -820,6 +820,115 @@ test("New transaction from an account's drawer starts on it", async () => {
 	expect(fields(dialogFormOf(A))).toMatchObject({ account: visa.id });
 });
 
+test("kinds: investments and debts take their place in Accounts' order, and the Kind filter shows them in sections", async () => {
+	const kinds = (m: Money) => {
+		books(m);
+		m.addAccount({ name: "Maple Street mortgage", kind: "mortgage", opening: -23_099_680, opened: "2026-11-01" });
+		m.addAccount({ name: "Acme 401(k)", kind: "retirement", opening: 3_860_000, opened: "2026-11-01" });
+		m.addAccount({ name: "PayPal", kind: "wallet", opening: 4_000, opened: "2026-11-01" });
+	};
+	await start(kinds, { caps: [...CAPS, "ui.filter-sections"] });
+	expect(titles(A)).toEqual(["Everyday checking", "PayPal", "Acme 401(k)", "Visa card", "Maple Street mortgage"]);
+	expect(sub(row(A, "Acme 401(k)").cells.name)).toBe("Retirement");
+	expect(row(A, "Maple Street mortgage").cells.name.icon).toBe("house");
+	const kind = tree(A).filters.find((f: any) => f.id === "kind");
+	// Every kind in its section, in Accounts' order; those with none count 0.
+	expect(kind.options.slice(0, 5)).toEqual([
+		{ value: "checking", label: "Checking", count: 1, section: "Cash and banking" },
+		{ value: "savings", label: "Savings", count: 0, section: "Cash and banking" },
+		{ value: "cash", label: "Cash", count: 0, section: "Cash and banking" },
+		{ value: "wallet", label: "Digital wallet", count: 1, section: "Cash and banking" },
+		{ value: "brokerage", label: "Brokerage", count: 0, section: "Investments" },
+	]);
+	expect(kind.options.map((o: any) => o.section)).toEqual([...Array(4).fill("Cash and banking"), ...Array(5).fill("Investments"), "Other assets", ...Array(5).fill("Debt")]);
+	await host!.setView(A, PERSON, { filters: { kind: ["mortgage", "line"] } });
+	expect(titles(A)).toEqual(["Maple Street mortgage"]);
+	await host!.close();
+	host = undefined;
+	// A host without sections counts the kinds in use only, as before, and gets no sections.
+	await start(undefined);
+	const options = tree(A).filters.find((f: any) => f.id === "kind").options;
+	expect(options.some((o: any) => o.section)).toBe(false);
+	expect(options.filter((o: any) => o.count !== undefined).map((o: any) => [o.value, o.count])).toEqual([
+		["checking", 1],
+		["wallet", 1],
+		["retirement", 1],
+		["credit", 1],
+		["mortgage", 1],
+	]);
+});
+
+test("New journal entry starts on what the account's kind suggests; what the person sets stays", async () => {
+	await start((m) => {
+		books(m);
+		m.addAccount({ name: "Harbor HSA", kind: "hsa", opening: 90_000, opened: "2026-11-01" });
+		m.addAccount({ name: "PayPal", kind: "wallet", opened: "2026-11-01" });
+		m.addCounterparty({ name: "Fernway Consulting", ledger: m.categoryNamed("Salary")!.id });
+	});
+	const id = (name: string) => withMoney((m) => String(m.categoryNamed(name)!.id));
+	const [health, employer, salary] = ["Health", "Employer contributions", "Salary"].map(id);
+	const shown = () => fields(dialogFormOf(A));
+	const pick = (field: string, value: unknown) => draft(A, "transaction-draft", field, value);
+	await event(A, "account-transaction", { rowId: row(A, "Harbor HSA").id });
+	expect(shown()).toMatchObject({ category: health, flow: "out", cleared: false });
+	await pick("flow", "in");
+	expect(shown().category).toBe(employer);
+	// The kind goes before the counterparty's default, which returns on another account.
+	await pick("counterparty", "Fernway Consulting");
+	expect(shown().category).toBe(employer);
+	await pick("account", row(A, "PayPal").id);
+	expect(shown()).toMatchObject({ category: salary, flow: "in", cleared: true });
+	// Set by hand, none of it moves with the account.
+	await pick("category", "");
+	await pick("cleared", false);
+	await pick("account", row(A, "Harbor HSA").id);
+	await pick("account", row(A, "PayPal").id);
+	expect(shown()).toMatchObject({ category: "", flow: "in", cleared: false });
+	await event(A, "dialog-close", {});
+	await event(A, "account-transaction", { rowId: row(A, "PayPal").id });
+	await pick("amount", "12.50");
+	expect((await event(A, "save-transaction", { dialog: "transaction-new" })).error).toBeUndefined();
+	expect(plain(row(A, "PayPal"))).toMatchObject({ balance: "-$12.50", cleared: "-$12.50" });
+	// Accounts groups them by section under their chart, each with its total.
+	expect(row(A, "Harbor HSA").group.map((g: any) => g.label)).toEqual(["Personal", "Investments"]);
+	expect(row(A, "Harbor HSA").group[1].summary).toEqual({ label: "Total", value: "$900.00", column: "balance" });
+});
+
+test("Update value: on investment accounts, says what it will book as the value is typed, and records the gain", async () => {
+	await start((m) => {
+		books(m);
+		m.addAccount({ name: "Index fund", kind: "brokerage", opening: 1_000_000, opened: "2026-11-01" });
+	});
+	const fund = row(A, "Index fund");
+	expect(fund.facts).toMatchObject({ valued: true });
+	expect(row(A, "Visa card").facts.valued).toBeUndefined();
+	await event(A, "update-value", { rowId: fund.id });
+	const pick = (field: string, value: unknown) => draft(A, "value-draft", field, value);
+	expect(tree(A).dialog.description).toContain("Index fund is at $10,000.00 on");
+	await pick("amount", "10,450.00");
+	expect(tree(A).dialog.description).toBe("From $10,000.00: a gain of $450.00, booked to Investment gains & losses.");
+	await pick("amount", "0");
+	expect(tree(A).dialog.description).toBe("From $10,000.00: a loss of $10,000.00, booked to Investment gains & losses.");
+	await pick("amount", "10000");
+	expect((await event(A, "save-value", { dialog: "account-value" })).error).toContain("there's nothing to record");
+	await pick("amount", "9,800.50");
+	const made = await event(A, "save-value", { dialog: "account-value" });
+	expect(made.error).toBeUndefined();
+	expect(plain(row(A, "Index fund"))).toMatchObject({ balance: "$9,800.50", cleared: "$9,800.50" });
+	// The register titles it, and it isn't waiting to be classified.
+	expect(titles(T)).toContain("Value update");
+	await host!.setView(T, PERSON, { filters: { attribution: ["unclassified"] } });
+	expect(titles(T)).not.toContain("Value update");
+	// An agent's approval says from what to what.
+	await host!.open(A, AGENT);
+	const agent = { instance: AGENT, origin: "agent", agent: "Claude Code" } as const;
+	await host!.event(A, "update-value", { rowId: fund.id }, agent);
+	await host!.event(A, "field", { form: "value-draft", field: "amount", value: "10000.50 USD" }, agent);
+	expect(await host!.preview(A, "save-value", { dialog: "account-value" }, { instance: AGENT })).toMatchObject({
+		summary: { verb: "Update value", subjects: [{ title: "Index fund" }], changes: [{ field: "Value", from: "$9,800.50", to: "$10,000.50" }, { field: "Change", to: "+$200.00" }] },
+	});
+});
+
 test("Archive keeps an account out of the way; it reverts; New transaction refuses it", async () => {
 	await start(books);
 	const visa = row(A, "Visa card");
@@ -896,7 +1005,7 @@ test("Settings: each chart of accounts has its currency, the person's for a new 
 	expect(tree(S).facts).toEqual({});
 	expect((await event(S, "field", { form: "chart", field: "currency", value: "yen" })).records).toEqual([{ row: rentals.id, field: "Currency", from: "GBP", to: "JPY" }]);
 	expect((await event(S, "field", { form: "chart", field: "currency", value: "dollars" })).error).toContain("isn't a currency ToolBelt knows");
-	expect(tree(S).summary).toBe("2 charts of accounts in USD and JPY · 43 ledger accounts");
+	expect(tree(S).summary).toBe("2 charts of accounts in USD and JPY · 45 ledger accounts");
 });
 
 test("the person's region writes every amount and date on every screen; the currency gives its symbol; typed amounts are read their way", async () => {
@@ -1029,7 +1138,7 @@ test("Settings: a sidebar of charts of accounts, with New (a business's categori
 	const studio = chartItem("Northwind Studio");
 	// The new one is shown: its details, and its own ledger accounts grouped by type alone.
 	expect(sidebar().selected).toBe(studio.id);
-	expect(studio.count).toBe(12);
+	expect(studio.count).toBe(13);
 	expect(fields(chartForm())).toMatchObject({ name: "Northwind Studio", entity: "5" });
 	expect(fields(chartForm())).not.toHaveProperty("entityName");
 	expect(row(S, "Salaries", "ledgers").group[0].label).toBe("Expenses");
@@ -1444,7 +1553,7 @@ const mortgageDetail = (more: Record<string, unknown> = {}, extra: unknown[] = [
 /** The books with the mortgage's loan account, linked to its arrangement in World. */
 const borrower = (m: Money) => {
 	books(m);
-	m.addAccount({ name: "Maple Street mortgage", kind: "loan", opening: -23_099_680, opened: "2026-11-01", arrangement: "70", arrangementName: "Maple Street mortgage" });
+	m.addAccount({ name: "Maple Street mortgage", kind: "mortgage", opening: -23_099_680, opened: "2026-11-01", arrangement: "70", arrangementName: "Maple Street mortgage" });
 };
 /** December's mortgage payment, from checking to the servicer, booked to Home: Rent or mortgage. */
 async function payMortgage(amount = "-2150") {
@@ -1538,7 +1647,7 @@ test("a schedule without grace days, autopay or a late fee (World before 1.8) re
 	expect(card(mortgagePayment().pane, "Settles").actions.map((a: any) => a.id)).toEqual(["settle-suggested", "settle-transaction"]);
 	expect(card(mortgagePayment().pane, "Settles").children).toHaveLength(1);
 	expect(mortgagePayment().facts.splittable).toBeUndefined();
-	expect((await event(T, "settle-and-split", { rowId: mortgagePayment().id })).error).toBe("It can't be split by itself: it needs a loan's payment (World's schedule says which loan), its interest rate in World, and a financial account of kind Loan linked to that arrangement. Settle it, and add its postings in its drawer.");
+	expect((await event(T, "settle-and-split", { rowId: mortgagePayment().id })).error).toBe("It can't be split by itself: it needs a loan's payment (World's schedule says which loan), its interest rate in World, and a financial account of kind Loan or Mortgage linked to that arrangement. Settle it, and add its postings in its drawer.");
 	expect((await host!.preview(T, "settle-and-split", { rowId: mortgagePayment().id }, { instance: AGENT })).unavailable).toContain("It can't be split by itself");
 	expect(withMoney((m) => m.store.all("settlement"))).toEqual([]);
 });
@@ -1734,7 +1843,7 @@ test("the sandbox: World's sample mortgage gets its loan account and payments, t
 	await start(undefined, { sandbox: true });
 	await host!.idle();
 	const loan = withMoney((m) => m.accountNamed("Maple Street mortgage")!);
-	expect(loan).toMatchObject({ kind: "loan", arrangement: "70", arrangementName: "Maple Street mortgage" });
+	expect(loan).toMatchObject({ kind: "mortgage", arrangement: "70", arrangementName: "Maple Street mortgage" });
 	// The books start 75 days back (Oct 5): November's payment is settled and split, December's waits for the person.
 	const rows = () => rowsTitled(T, "Cedar Home Servicing");
 	expect(rows().map((r: any) => [r.cells.date, text(r.cells.amount), sub(r.cells.counterparty)])).toEqual([

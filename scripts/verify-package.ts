@@ -2,10 +2,11 @@
 // checkout or node_modules and a fresh data directory. Accounts renders empty; New account and
 // Save add one, which the next render shows; New transaction and Save add a transaction on it,
 // which Transactions shows; money.sqlite keeps the account, its opening entry and the
-// transaction's balanced journal entry; then a clean prepare and shutdown.
+// transaction's balanced journal entry; then a clean prepare and shutdown. Its migration then
+// upgrades a Money 0.4.0's data as ToolBelt's migration request does.
 import { $ } from "bun";
 import { Database } from "bun:sqlite";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HOST_VERSION } from "@toolbelt/sdk";
@@ -117,7 +118,23 @@ try {
 	const transaction = entries.find((e) => e.opening === null);
 	if (accounts.length !== 1 || amounts(opening) !== "[125000,-125000]") throw Error(`Expected money.sqlite to keep the account and its opening entry, got ${JSON.stringify({ accounts, entries })}`);
 	if (entries.length !== 2 || amounts(transaction) !== "[-4520,4520]" || counterparties[0]?.name !== "Greenleaf Market") throw Error(`Expected money.sqlite to keep the transaction's entry and its counterparty, got ${JSON.stringify({ entries, counterparties })}`);
-	console.log("Clean package: screens, adding an account and a transaction, their records in money.sqlite, prepare and shutdown pass.");
+	// The migration, on a copy of a Money 0.4.0's data (schema 1).
+	if (!m.migration) throw Error("Expected the manifest to declare a migration");
+	const staged = join(root, "staged");
+	mkdirSync(staged);
+	copyFileSync("test/fixtures/money-0.4.0.sqlite", join(staged, "money.sqlite"));
+	const request = { type: "migrate", transactionId: "verify", fromVersion: "0.4.0", toVersion: m.version, fromSchema: 1, toSchema: m.data!.schema, sourceDir: data, targetDir: staged };
+	const migrate = Bun.spawn([process.execPath, join(pkg, m.migration.entry)], { cwd: root, env, stdin: "pipe", stdout: "pipe", stderr: "inherit", timeout: 15000 });
+	migrate.stdin.write(`${JSON.stringify(request)}\n`);
+	migrate.stdin.end();
+	const said = (await new Response(migrate.stdout).text()).trim().split("\n").map((l) => JSON.parse(l));
+	if ((await migrate.exited) !== 0 || said.at(-1)?.type !== "migration-complete") throw Error(`Migration from 0.4.0 failed: ${JSON.stringify(said)}`);
+	const upgraded = new Database(join(staged, "money.sqlite"), { readonly: true });
+	const at = upgraded.query<{ value: string }, []>("select value from meta where key = 'schema'").get()?.value;
+	const gains = upgraded.query<{ n: number }, []>("select count(*) n from revision where json_extract(state, '$.system') = 'gains'").get()?.n;
+	upgraded.close();
+	if (at !== String(m.data!.schema) || gains !== 2) throw Error(`Expected the migration to give both charts Investment gains & losses at schema ${m.data!.schema}, got ${gains} at ${at}`);
+	console.log("Clean package: screens, adding an account and a transaction, their records in money.sqlite, prepare, shutdown and the migration from Money 0.4.0 pass.");
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }
