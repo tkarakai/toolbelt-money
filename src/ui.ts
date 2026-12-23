@@ -1402,6 +1402,13 @@ function chartRow(n: Names, ch: Chart, at: number, total: number): Row {
 	});
 }
 
+/** A top-level ledger account's row, with the ones under it nested (`children`), so they are indented under it. */
+function ledgerTree(n: Names, l: Ledger, uses: Map<number, number>, ctx: Context): Row {
+	const kids = n.m.childrenOf(l.id);
+	const row = ledgerRow(n, l, uses.get(l.id) ?? 0, n.m.siblings(l), ctx);
+	return kids.length ? { ...row, open: true, children: kids.map((k) => ledgerRow(n, k, uses.get(k.id) ?? 0, n.m.siblings(k), ctx)) } : row;
+}
+
 function ledgerRow(n: Names, l: Ledger, used: number, siblings: Ledger[], ctx: Context): Row {
 	const at = siblings.findIndex((x) => x.id === l.id);
 	const top = l.parent === null;
@@ -1423,10 +1430,12 @@ function ledgerRow(n: Names, l: Ledger, used: number, siblings: Ledger[], ctx: C
 	const uses = used ? `Used ${used === 1 ? "once" : `${used} times`}.` : "Not used yet.";
 	return ui.row("ledgers", {
 		id: String(l.id),
-		group: [{ id: `${l.chart}:${l.type}`, label: n.charts.size > 1 ? `${chartName(n, l.chart)} · ${type.plural}` : type.plural, icon: LEDGER_TYPES.find((t) => t.value === l.type)!.icon }],
+		// Its header's + adds an income or expense one there; the others come with their accounts or charts.
+		// One under a parent account is nested in its parent's row and takes its group.
+		...(top && { group: [{ id: `${l.chart}:${l.type}`, label: n.charts.size > 1 ? `${chartName(n, l.chart)} · ${type.plural}` : type.plural, icon: LEDGER_TYPES.find((t) => t.value === l.type)!.icon, ...(!isCategoryType(l.type) && { add: false }) }] }),
 		facts,
 		cells: {
-			name: { text: l.name, icon: account ? accountKind(account.kind).icon : l.system ? "cog" : top ? (children ? "folder" : "tag") : "corner-down-right", ...(l.system && { tone: "muted" as const }) },
+			name: { text: l.name, icon: account ? accountKind(account.kind).icon : l.system ? "cog" : children ? "folder" : "tag", ...(l.system && { tone: "muted" as const }) },
 			group: account ? muted(`${N.Account}: ${ACCOUNT_KIND_LABELS[account.kind].label}`) : l.system ? muted("System") : top ? (children ? muted(plural(children, N.ledger, N.ledgers)) : null) : (n.m.ledger(l.parent!)?.name ?? null),
 			count: used,
 		},
@@ -1549,7 +1558,8 @@ export function settingsPage(n: Names, draft: Draft | undefined, ctx: Context): 
 							{ key: "count", title: L.used, align: "right", width: 70 },
 						],
 						actions: ui.rowActions("ledgers"),
-						rows: ledgers.map((l) => ledgerRow(n, l, uses.get(l.id) ?? 0, m.siblings(l), ctx)),
+						...(ctx.capabilities.has("ui.group-add") && { groupAdd: ui.action("new-ledger") }),
+						rows: ledgers.filter((l) => l.parent === null).map((l) => ledgerTree(n, l, uses, ctx)),
 						empty: { title: `No ${N.ledgers}`, icon: "tag" },
 					},
 				],

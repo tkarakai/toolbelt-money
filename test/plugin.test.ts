@@ -13,7 +13,7 @@ import { moneyPlugin } from "../src/plugin";
 import { SAMPLE_ACCOUNTS, SAMPLE_COUNTERPARTIES, SAMPLE_RECEIPTS, SAMPLE_TRANSACTIONS, SAMPLE_TRANSFERS } from "../src/sample";
 import { Store } from "../src/store";
 
-const CAPS = ["ui.core", "agent.declared-map", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "agent.required-fields", "services", "services.changes", "ui.typed-values", "preferences", "agent.preview-summary", "ui.segmented-field", "ui.date-styles"];
+const CAPS = ["ui.core", "agent.declared-map", "ui.rich-fields", "ui.row-pane", "ui.action-key", "agent.lists", "event.unchanged", "ui.history", "ui.history-created", "navigate", "ui.list-open", "agent.required-fields", "services", "services.changes", "ui.typed-values", "preferences", "agent.preview-summary", "ui.segmented-field", "ui.date-styles", "ui.group-add"];
 const AGENT = "agent-1";
 const T = surface(TRANSACTIONS);
 const A = surface(ACCOUNTS);
@@ -120,8 +120,10 @@ const text = (cell: any) => (cell && typeof cell === "object" ? cell.text : cell
 const plain = (r: any) => Object.fromEntries(Object.entries(r.cells).map(([k, v]) => [k, text(v)]));
 /** A cell's second line. */
 const sub = (cell: any) => (cell && typeof cell === "object" ? cell.sub : undefined);
-const titles = (s: string = T, id?: string) => table(s, id).rows.map((r: any) => text(r.cells[titleKey(s)]));
-const rowsTitled = (s: string, title: string, id?: string) => table(s, id).rows.filter((r: any) => text(r.cells[titleKey(s)]) === title);
+/** A table's rows, each followed by the rows nested under it. */
+const rowsOf = (rows: any[]): any[] => rows.flatMap((r) => [r, ...rowsOf(r.children ?? [])]);
+const titles = (s: string = T, id?: string) => rowsOf(table(s, id).rows).map((r: any) => text(r.cells[titleKey(s)]));
+const rowsTitled = (s: string, title: string, id?: string) => rowsOf(table(s, id).rows).filter((r: any) => text(r.cells[titleKey(s)]) === title);
 const row = (s: string, title: string, id?: string) => rowsTitled(s, title, id)[0];
 const event = (s: string, name: string, payload?: unknown) => host!.event(s, name, payload);
 const agentEvent = (s: string, name: string, payload?: unknown) => host!.event(s, name, payload, { instance: AGENT, origin: "agent", agent: "Claude Code" });
@@ -1041,6 +1043,14 @@ test("Settings: charts of accounts, with New (a business's categories), Edit, Mo
 
 test("Settings: categories, grouped by chart and type, with New, a drawer, Move and Delete (moving what used it)", async () => {
 	await start(books);
+	// An income or expense group's header adds one there: the dialog opens with its chart and type.
+	const income = row(S, "Salary", "ledgers").group[0];
+	expect(tree(S).children[1].children[0].groupAdd.id).toBe("new-ledger");
+	expect(row(S, "Opening balances", "ledgers").group[0].add).toBe(false);
+	expect(income.add).toBeUndefined();
+	expect((await event(S, "new-ledger", { table: "ledgers", groups: [income.id] })).error).toBeUndefined();
+	expect(dialogFormOf(S).fields.find((f: any) => f.id === "type").value).toBe("income");
+	await event(S, "dialog-close", {});
 	await event(S, "new-ledger", {});
 	await draft(S, "ledger-draft", "name", "Pets");
 	await draft(S, "ledger-draft", "type", "expense");
@@ -1062,7 +1072,9 @@ test("Settings: categories, grouped by chart and type, with New, a drawer, Move 
 	expect((await event(S, "field", { form: "ledger", field: "parent", value: "Home", rowId: pets.id })).error).toBeUndefined();
 	// Under Home, it takes its type, and its type is no longer its own to change.
 	expect(row(S, "Pets", "ledgers").cells.group).toBe("Home");
-	expect(row(S, "Pets", "ledgers").group[0].label).toBe("Expenses");
+	// Nested in Home's row, so it is indented under it, in Home's group (Expenses).
+	expect(row(S, "Home", "ledgers").children.map((r: any) => r.cells.name.text)).toContain("Pets");
+	expect(row(S, "Home", "ledgers").group[0].label).toBe("Expenses");
 	expect(paneFields("Pets")).toEqual(["name", "parent"]);
 	expect((await event(S, "field", { form: "ledger", field: "type", value: "income", rowId: pets.id })).error).toBeDefined();
 	expect((await event(S, "field", { form: "ledger", field: "name", value: "Pet care", rowId: pets.id })).error).toBeUndefined();
