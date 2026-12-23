@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **More kinds of financial account.** Besides Checking, Savings, Cash, Credit card and Loan, an account can be a Digital wallet (PayPal, Venmo, a prepaid card), Brokerage, Retirement (401(k), IRA, pension), Health savings (HSA, FSA), Education savings (529), Crypto, Line of credit (a HELOC, an overdraft line), Mortgage or Other debt; Other is now Other asset. Financial accounts lists them in that order: cash and banking, then investments, other assets and debt. With ToolBelt's `ui.filter-sections`, the Kind filter groups them under those headings. Settle and split pays down a Mortgage as it does a Loan. The `accounts` service (API 1.1.0) returns the new kinds.
 - **Add from a group's header.** In Settings, the Income and Expenses groups of Ledger accounts have a + on their header: it opens New ledger account on that chart of accounts and type. Needs ToolBelt with `ui.group-add`; older hosts show the card's New ledger account only.
 - **Ledger accounts under a parent account are indented under it** in Settings, in their parent's row, which opens and closes them.
 - **New chart of accounts** is the Charts of accounts card's primary button.
