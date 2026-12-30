@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Rebuilt with updated development dependencies (Bun types 1.5, TypeScript 7.1). What Money does is unchanged.
 
 ## 0.5.0 — 2026-12-23
 - **Settings is organized by chart of accounts.** A sidebar lists your charts of accounts with how many ledger accounts each has; beside it the chosen one's name, reporting entity and currency are edited in place, above its figures and its own ledger accounts, grouped by type. Drag a chart (or press ⌘↑/⌘↓) to reorder it; right-click it for Move up, Move down and Delete chart of accounts (only one with no financial accounts, journal entries or monetary obligations, and it asks first). The "+" after the last chart adds one, and Settings shows it. The Charts of accounts table and its Edit dialog are gone. Needs ToolBelt 0.55.0 (`ui.page-sidebar`).
